@@ -1,0 +1,195 @@
+# AI Gateway Configuration Example
+# This file defines providers, pipelines, and rate limits
+
+# Default tenant for requests without tenant identification
+defaultTenant: demo
+
+# Provider configurations
+providers:
+  # OpenAI provider for chat completions
+  openai-default:
+    type: openai
+    model: gpt-4o-mini
+    baseUrl: https://api.openai.com/v1
+    apiKeyEnv: OPENAI_API_KEY
+    timeout: 60
+    maxRetries: 3
+
+  openai-gpt4:
+    type: openai
+    model: gpt-4-turbo-preview
+    baseUrl: https://api.openai.com/v1
+    apiKeyEnv: OPENAI_API_KEY
+    timeout: 120
+    maxRetries: 3
+
+  # DashScope ASR (Speech Recognition) provider
+  dashscope-asr-default:
+    type: dashscope-asr
+    model: paraformer-realtime-v2
+    workspaceId: ${DASHSCOPE_WORKSPACE_ID}
+    apiKeyEnv: DASHSCOPE_API_KEY
+    sampleRate: 16000
+    format: wav
+    enablePunctuation: true
+    enableITN: true
+
+  dashscope-asr-8k:
+    type: dashscope-asr
+    model: paraformer-realtime-8k-v1
+    workspaceId: ${DASHSCOPE_WORKSPACE_ID}
+    apiKeyEnv: DASHSCOPE_API_KEY
+    sampleRate: 8000
+    format: wav
+
+  # DashScope TTS (Text-to-Speech) provider
+  dashscope-tts-default:
+    type: dashscope-tts
+    model: cosyvoice-v1
+    apiKeyEnv: DASHSCOPE_API_KEY
+    voice: longxiaochun
+    format: mp3
+    sampleRate: 24000
+
+  dashscope-tts-qwen:
+    type: dashscope-tts
+    model: qwen-v1
+    apiKeyEnv: DASHSCOPE_API_KEY
+    voice: zhichu
+    format: wav
+
+# Pipeline configurations
+# Each pipeline defines a sequence of processing steps
+pipelines:
+  # Chat completion pipeline
+  chat-default:
+    provider: openai-default
+    steps:
+      - type: prompt-guard
+        enabled: true
+        maxLength: 4000
+      - type: openai-completion
+        streaming: false
+        temperature: 0.7
+      - type: response-format
+        format: json
+
+  chat-streaming:
+    provider: openai-default
+    steps:
+      - type: prompt-guard
+      - type: openai-completion
+        streaming: true
+      - type: sse-format
+
+  # ASR pipeline
+  asr-default:
+    provider: dashscope-asr-default
+    steps:
+      - type: audio-validate
+        maxDuration: 300  # seconds
+        maxSize: 20971520  # 20MB
+        allowedFormats: [wav, mp3, pcm]
+      - type: audio-preprocess
+        normalizeVolume: true
+        removeNoise: false
+      - type: dashscope-asr
+      - type: postprocess
+        enableProfanityFilter: false
+
+  asr-telephone:
+    provider: dashscope-asr-8k
+    steps:
+      - type: audio-validate
+      - type: audio-preprocess
+        targetSampleRate: 8000
+      - type: dashscope-asr
+
+  # TTS pipeline
+  tts-default:
+    provider: dashscope-tts-default
+    steps:
+      - type: text-validate
+        maxLength: 5000
+      - type: dashscope-tts
+      - type: audio-pack
+        includeMetadata: true
+
+# Rate limiting and quota configurations
+limits:
+  # Global request body size limit
+  requestBodyMax: 20971520  # 20MB
+
+  # Per-tenant configurations
+  perTenant:
+    demo:
+      rateLimit: 60/min
+      burstLimit: 10
+      quotas:
+        tokens: 100000/day
+        requests: 1000/day
+        audio_minutes: 60/day
+      allowedModels:
+        - gpt-4o-mini
+        - paraformer-realtime-v2
+        - cosyvoice-v1
+
+    premium:
+      rateLimit: 300/min
+      burstLimit: 50
+      quotas:
+        tokens: 1000000/day
+        requests: 10000/day
+        audio_minutes: 600/day
+      allowedModels:
+        - gpt-4-turbo-preview
+        - gpt-4o-mini
+        - paraformer-realtime-v2
+        - cosyvoice-v1
+        - qwen-v1
+
+    enterprise:
+      rateLimit: 1000/min
+      burstLimit: 100
+      quotas:
+        tokens: unlimited
+        requests: unlimited
+        audio_minutes: unlimited
+      allowedModels: all
+
+# Monitoring and observability
+observability:
+  logging:
+    level: INFO
+    format: json
+    includeRequestBody: false  # Set false in production for privacy
+    includeResponseBody: false
+
+  metrics:
+    enabled: true
+    port: 9090
+    path: /metrics
+
+  tracing:
+    enabled: false
+    endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT}
+    sampleRate: 0.1
+
+# Security settings
+security:
+  cors:
+    enabled: true
+    allowOrigins: ${CORS_ORIGINS}
+    allowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+    allowHeaders: [Content-Type, Authorization, X-Tenant-ID]
+    allowCredentials: true
+
+  authentication:
+    enabled: true
+    type: bearer  # bearer, api_key, oauth2
+    headerName: Authorization
+
+  rateLimit:
+    enabled: true
+    strategy: sliding_window
+    storage: memory  # memory, redis

@@ -1,0 +1,22 @@
+# AI Gateway Requirements
+# Core FastAPI
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+
+# HTTP Client
+httpx>=0.26.0
+
+# Configuration
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+python-dotenv>=1.0.0
+
+# Audio/File handling
+python-multipart>=0.0.6
+
+# DashScope SDK (TTS & ASR)
+dashscope>=1.24.0
+
+# Optional: Audio processing (uncomment if needed)
+# pydub>=0.25.1
+# soundfile>=0.12.1
