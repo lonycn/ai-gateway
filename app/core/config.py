@@ -36,6 +36,18 @@ class Settings(BaseSettings):
     QWEN_ASR_ENDPOINT: str = "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription"
     QWEN_ASR_MODEL: str = "paraformer-v2"
 
+    # 阿里云 OSS
+    ALIYUN_OSS_ACCESSKEYID: Optional[str] = None
+    ALIYUN_OSS_ACCESSKEYSECRET: Optional[str] = None
+    ALIYUN_OSS_BUCKET: Optional[str] = None
+    ALIYUN_OSS_FOLDER: str = ""
+    ALIYUN_OSS_ENDPOINT: Optional[str] = None
+    ALIYUN_OSS_REGION: str = "cn-shanghai"
+    ALIYUN_OSS_CDNDOMAIN: Optional[str] = None
+    ALIYUN_OSS_URL: Optional[str] = None
+    ALIYUN_OSS_DOMAIN: Optional[str] = None
+    ALIYUN_OSS_SSL: bool = True
+
     class Config:
         env_file = ".env"
         case_sensitive = True

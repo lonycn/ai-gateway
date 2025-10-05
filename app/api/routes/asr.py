@@ -57,31 +57,66 @@ async def recognize_speech(request: ASRRequest):
 
 @router.post("/asr/upload")
 async def recognize_upload(
-    file: UploadFile = File(...), language: str = "zh-cn", sample_rate: int = 16000
+    file: UploadFile = File(...),
+    language: str = "zh-cn",
+    sample_rate: int = 16000,
+    save_audio: str = "true",  # 是否保存音频到 OSS
+    user_id: str = "default"
 ):
     """
     Speech recognition from file upload
 
-    Upload audio file directly
+    Upload audio file directly and optionally save to OSS
+    Uses SenseVoice SDK for recorded audio recognition
     """
     try:
         # Read audio file
         audio_bytes = await file.read()
 
-        # Convert to base64
-        audio_base64 = base64.b64encode(audio_bytes).decode("utf-8")
-
         # Determine format from filename
         format = "wav"
+        file_extension = "wav"
         if file.filename:
             if file.filename.endswith(".mp3"):
                 format = "mp3"
+                file_extension = "mp3"
             elif file.filename.endswith(".pcm"):
                 format = "pcm"
+                file_extension = "pcm"
 
-        # Call ASR service
-        result = await qwen_asr.recognize(
-            audio_data=audio_base64, format=format, sample_rate=sample_rate
+        # 上传到 OSS（必须，因为 SenseVoice 需要公开访问的 URL）
+        audio_url = None
+        if save_audio.lower() == "true":
+            from app.services.oss_service import oss_service
+
+            audio_url = await oss_service.upload_voice(
+                audio_bytes=audio_bytes,
+                user_id=user_id,
+                file_extension=file_extension
+            )
+
+            if not audio_url:
+                # OSS 上传失败，无法使用 SenseVoice
+                from app.core.logger import logger
+                logger.error("OSS 上传失败，无法进行语音识别")
+                return {"success": False, "error": "OSS upload failed, cannot proceed with recognition"}
+
+        # 如果没有启用 OSS 保存，先上传到 OSS 获取临时 URL 用于识别
+        if not audio_url:
+            from app.services.oss_service import oss_service
+            audio_url = await oss_service.upload_voice(
+                audio_bytes=audio_bytes,
+                user_id=user_id,
+                file_extension=file_extension
+            )
+
+        # 使用 SenseVoice SDK 进行语音识别（基于 OSS URL）
+        # 将 zh-cn 转换为 zh
+        lang_code = "zh" if language.startswith("zh") else language[:2]
+
+        result = await qwen_asr.recognize_from_url(
+            audio_url=audio_url,
+            language=lang_code
         )
 
         if result.get("success"):
@@ -90,6 +125,7 @@ async def recognize_upload(
                 "result": {
                     "text": result["text"],
                     "confidence": result.get("confidence", 0.0),
+                    "audioUrl": audio_url,  # OSS 访问链接
                     "filename": file.filename,
                 },
             }

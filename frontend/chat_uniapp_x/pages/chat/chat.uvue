@@ -1,0 +1,608 @@
+<template>
+	<view class="chat-page">
+		<!-- 顶部导航栏 -->
+		<view class="navbar">
+			<view class="nav-back" @tap="onBack">
+				<text class="cuIcon-back"></text>
+			</view>
+			<view class="nav-title">AI 助手</view>
+			<view class="nav-status">
+				<view class="status-dot" :class="{ 'status-online': wsConnected }"></view>
+				<text class="status-text">{{ wsConnected ? '在线' : '离线' }}</text>
+			</view>
+		</view>
+
+		<!-- 消息列表 -->
+		<MessageList
+			:messages="messages"
+			:aiLoading="aiLoading"
+			@copy="handleCopy"
+			@retry="handleRetry"
+			@quickQuestion="handleQuickQuestion"
+			@loadMore="handleLoadMore"
+		/>
+
+		<!-- 输入框 -->
+		<ChatInput
+			:disabled="!wsConnected"
+			:sending="aiLoading"
+			:placeholder="wsConnected ? '输入消息...' : '连接中...'"
+			@send="handleSend"
+			@voice-record="handleVoiceRecord"
+			@voice-error="handleVoiceError"
+		/>
+
+		<!-- 错误提示 -->
+		<view class="error-toast" v-if="errorMessage">
+			<text>{{ errorMessage }}</text>
+		</view>
+	</view>
+</template>
+
+<script>
+import MessageList from '@/components/chat/MessageList.vue';
+import ChatInput from '@/components/chat/ChatInput.vue';
+import { envConfig } from '@/envConfig.js';
+
+export default {
+	name: 'ChatPage',
+	components: {
+		MessageList,
+		ChatInput
+	},
+	data() {
+		return {
+			messages: [],
+			wsConnected: false,
+			aiLoading: false,
+			errorMessage: '',
+			socketTask: null,
+			agentId: 'qwen-turbo',
+			historyId: 'default',
+			reconnectTimer: null,
+			reconnectCount: 0,
+			maxReconnectCount: 5,
+			recordAuthorized: false
+		};
+	},
+	onLoad(options) {
+		console.log('聊天页面加载');
+
+		// 获取参数
+		if (options.agentId) {
+			this.agentId = options.agentId;
+		}
+		if (options.historyId) {
+			this.historyId = options.historyId;
+		}
+
+		// 检查并请求录音权限
+		this.checkRecordPermission();
+
+		// 连接 WebSocket
+		this.connectWebSocket();
+	},
+	onUnload() {
+		this.closeWebSocket();
+	},
+	methods: {
+		/**
+		 * 检查并请求录音权限
+		 */
+		async checkRecordPermission() {
+			try {
+				// 先检查权限状态
+				const settingRes = await uni.getSetting();
+				console.log('权限设置:', settingRes);
+
+				if (settingRes.authSetting['scope.record'] === false) {
+					// 用户之前拒绝过，需要引导用户手动开启
+					uni.showModal({
+						title: '需要录音权限',
+						content: '请在系统设置中开启录音权限，以使用语音输入功能',
+						confirmText: '去设置',
+						success: (res) => {
+							if (res.confirm) {
+								uni.openSetting({
+									success: (settingRes) => {
+										if (settingRes.authSetting['scope.record']) {
+											this.recordAuthorized = true;
+											uni.showToast({
+												title: '录音权限已开启',
+												icon: 'success'
+											});
+										}
+									}
+								});
+							}
+						}
+					});
+				} else if (settingRes.authSetting['scope.record'] === undefined) {
+					// 未询问过，主动请求权限
+					try {
+						const authResult = await uni.authorize({
+							scope: 'scope.record'
+						});
+
+						if (authResult.errMsg === 'authorize:ok') {
+							this.recordAuthorized = true;
+							console.log('录音权限获取成功');
+						} else {
+							this.recordAuthorized = false;
+							console.log('录音权限获取失败');
+						}
+					} catch (error) {
+						this.recordAuthorized = false;
+						console.error('录音权限请求错误:', error);
+
+						// 用户拒绝授权
+						if (error.errMsg && error.errMsg.indexOf('authorize:fail') !== -1) {
+							uni.showToast({
+								title: '语音功能需要录音权限',
+								icon: 'none',
+								duration: 2000
+							});
+						}
+					}
+				} else if (settingRes.authSetting['scope.record'] === true) {
+					// 已授权
+					this.recordAuthorized = true;
+					console.log('录音权限已授权');
+				}
+			} catch (error) {
+				console.error('检查录音权限失败:', error);
+			}
+		},
+
+		/**
+		 * 连接 WebSocket
+		 */
+		connectWebSocket() {
+			const wsUrl = `${envConfig.WEBSOCKET_URL}/api/ws/chat?agentId=${this.agentId}&historyId=${this.historyId}`;
+
+			console.log('连接 WebSocket:', wsUrl);
+
+			this.socketTask = uni.connectSocket({
+				url: wsUrl,
+				success: () => {
+					console.log('WebSocket 连接请求已发送');
+				},
+				fail: (err) => {
+					console.error('WebSocket 连接失败:', err);
+					this.showError('连接失败，请检查网络');
+					this.scheduleReconnect();
+				}
+			});
+
+			// 监听连接打开
+			this.socketTask.onOpen(() => {
+				console.log('WebSocket 已连接');
+				this.wsConnected = true;
+				this.reconnectCount = 0;
+				this.showToast('连接成功');
+			});
+
+			// 监听消息
+			this.socketTask.onMessage((res) => {
+				this.handleWebSocketMessage(res.data);
+			});
+
+			// 监听连接关闭
+			this.socketTask.onClose(() => {
+				console.log('WebSocket 已断开');
+				this.wsConnected = false;
+				this.aiLoading = false;
+				this.scheduleReconnect();
+			});
+
+			// 监听错误
+			this.socketTask.onError((err) => {
+				console.error('WebSocket 错误:', err);
+				this.wsConnected = false;
+				this.showError('连接异常');
+			});
+		},
+
+		/**
+		 * 处理 WebSocket 消息
+		 */
+		handleWebSocketMessage(data) {
+			try {
+				const message = JSON.parse(data);
+				console.log('收到消息:', message.type);
+
+				switch (message.type) {
+					case 'connected':
+						// 连接成功消息
+						console.log('连接成功:', message.connectionId);
+						break;
+
+					case 'pong':
+						// 心跳响应
+						break;
+
+					case 'ai_response_start':
+						// AI 开始响应
+						this.aiLoading = true;
+						// 添加一个空的 AI 消息
+						this.messages.push({
+							id: Date.now(),
+							role: 'ai',
+							content: '',
+							timestamp: Date.now()
+						});
+						break;
+
+					case 'ai_response':
+						// AI 流式响应
+						if (this.messages.length > 0) {
+							const lastMessage = this.messages[this.messages.length - 1];
+							if (lastMessage.role === 'ai') {
+								// 追加内容
+								lastMessage.content += message.content || '';
+
+								// 触发视图更新
+								this.messages = [...this.messages];
+
+								// 检查是否完成
+								if (message.done) {
+									console.log('AI 回答完成');
+									this.aiLoading = false;
+								}
+							}
+						}
+						break;
+
+					case 'error':
+						// 错误消息
+						this.showError(message.error || '发生错误');
+						this.aiLoading = false;
+						break;
+
+					default:
+						console.log('未知消息类型:', message.type);
+				}
+			} catch (err) {
+				console.error('解析消息失败:', err);
+			}
+		},
+
+		/**
+		 * 发送消息
+		 * @param {String} text - 消息内容
+		 * @param {Boolean} skipAddMessage - 是否跳过添加消息到列表（语音消息已经添加过了）
+		 */
+		handleSend(text, skipAddMessage = false) {
+			if (!this.wsConnected) {
+				this.showError('未连接到服务器');
+				return;
+			}
+
+			if (!text || !text.trim()) {
+				return;
+			}
+
+			// 添加用户消息到列表（语音消息已经添加过，跳过）
+			if (!skipAddMessage) {
+				const userMessage = {
+					id: Date.now(),
+					role: 'user',
+					content: text,
+					timestamp: Date.now()
+				};
+				this.messages.push(userMessage);
+			}
+
+			// 构建发送消息
+			const sendMessage = {
+				type: 'ai_chat',
+				payload: {
+					content: text,
+					deepThink: false,
+					webSearch: false,
+					agentId: this.agentId,
+					historyId: this.historyId,
+					timeout: 30000,
+					priority: false
+				},
+				timestamp: Date.now(),
+				id: `msg_${Date.now()}`,
+				meta: {}
+			};
+
+			// 发送消息
+			this.socketTask.send({
+				data: JSON.stringify(sendMessage),
+				success: () => {
+					console.log('消息已发送');
+				},
+				fail: (err) => {
+					console.error('消息发送失败:', err);
+					this.showError('发送失败');
+					this.aiLoading = false;
+				}
+			});
+		},
+
+		/**
+		 * 快捷问题
+		 */
+		handleQuickQuestion(question) {
+			this.handleSend(question);
+		},
+
+		/**
+		 * 复制消息
+		 */
+		handleCopy(message) {
+			console.log('复制消息:', message);
+		},
+
+		/**
+		 * 重试
+		 */
+		handleRetry(message) {
+			// 找到这条消息之前的用户消息
+			const index = this.messages.indexOf(message);
+			if (index > 0) {
+				const prevMessage = this.messages[index - 1];
+				if (prevMessage.role === 'user') {
+					// 删除当前 AI 消息
+					this.messages.splice(index, 1);
+					// 重新发送
+					this.handleSend(prevMessage.content);
+				}
+			}
+		},
+
+		/**
+		 * 加载更多
+		 */
+		handleLoadMore() {
+			console.log('加载更多历史消息');
+			// TODO: 实现历史消息加载
+		},
+
+		/**
+		 * 处理语音录制
+		 */
+		async handleVoiceRecord(recordData) {
+			console.log('收到语音录制:', recordData);
+			const { audioPath, duration } = recordData;
+
+			if (!this.wsConnected) {
+				this.showError('未连接到服务器');
+				return;
+			}
+
+			// 显示上传中
+			uni.showLoading({ title: '识别中...' });
+
+			// 上传音频文件到后端进行识别
+			uni.uploadFile({
+				url: `${envConfig.API_BASE_URL}/api/asr/upload`,
+				filePath: audioPath,
+				name: 'file',
+				formData: {
+					'language': 'zh-cn',
+					'sample_rate': '16000',
+					'save_audio': 'true',  // 保存到 OSS
+					'user_id': this.historyId  // 使用 historyId 作为用户标识
+				},
+				success: (uploadResult) => {
+					uni.hideLoading();
+
+					try {
+						// 解析响应
+						const response = JSON.parse(uploadResult.data);
+						console.log('识别结果:', response);
+
+						if (response.success) {
+							const recognizedText = response.result.text;
+							const audioUrl = response.result.audioUrl;
+							const confidence = response.result.confidence;
+
+							console.log('识别文字:', recognizedText);
+							console.log('音频URL:', audioUrl);
+							console.log('置信度:', confidence);
+
+							// 添加用户语音消息
+							const userMessage = {
+								id: Date.now(),
+								role: 'user',
+								content: recognizedText,  // 显示识别的文字
+								timestamp: Date.now(),
+								type: 'voice',            // 标记为语音消息
+								audioUrl: audioUrl,       // OSS 音频链接
+								audioPath: audioPath,     // 本地路径（可选）
+							duration: duration        // 录音时长（毫秒）
+							};
+							this.messages.push(userMessage);
+
+							// 将识别的文字发送给 AI（跳过重复添加消息）
+							this.handleSend(recognizedText, true);
+
+							// 显示识别结果提示
+							if (confidence) {
+								this.showToast(`识别完成 (${Math.round(confidence * 100)}%)`);
+							}
+						} else {
+							this.showError(response.error || '语音识别失败');
+						}
+					} catch (error) {
+						console.error('解析响应失败:', error);
+						this.showError('解析响应失败');
+					}
+				},
+				fail: (error) => {
+					uni.hideLoading();
+					console.error('语音上传失败:', error);
+					this.showError('语音上传失败: ' + (error.errMsg || '未知错误'));
+				}
+			});
+		},
+
+		/**
+		 * 处理语音错误
+		 */
+		handleVoiceError(error) {
+			console.error('语音错误:', error);
+			this.showError('语音录制失败');
+		},
+
+		/**
+		 * 关闭 WebSocket
+		 */
+		closeWebSocket() {
+			if (this.reconnectTimer) {
+				clearTimeout(this.reconnectTimer);
+				this.reconnectTimer = null;
+			}
+
+			if (this.socketTask) {
+				this.socketTask.close();
+				this.socketTask = null;
+			}
+
+			this.wsConnected = false;
+		},
+
+		/**
+		 * 重连调度
+		 */
+		scheduleReconnect() {
+			if (this.reconnectCount >= this.maxReconnectCount) {
+				this.showError('连接失败，请检查网络后重试');
+				return;
+			}
+
+			if (this.reconnectTimer) {
+				return;
+			}
+
+			const delay = Math.min(1000 * Math.pow(2, this.reconnectCount), 30000);
+			console.log(`${delay}ms 后重连...`);
+
+			this.reconnectTimer = setTimeout(() => {
+				this.reconnectTimer = null;
+				this.reconnectCount++;
+				this.connectWebSocket();
+			}, delay);
+		},
+
+		/**
+		 * 显示错误
+		 */
+		showError(message) {
+			this.errorMessage = message;
+			setTimeout(() => {
+				this.errorMessage = '';
+			}, 3000);
+		},
+
+		/**
+		 * 显示提示
+		 */
+		showToast(title) {
+			uni.showToast({
+				title,
+				icon: 'none',
+				duration: 1500
+			});
+		},
+
+		/**
+		 * 返回
+		 */
+		onBack() {
+			uni.navigateBack();
+		}
+	}
+};
+</script>
+
+<style scoped>
+/* uvue 支持完整的 CSS 特性 */
+.chat-page {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	background: #f5f7fa;
+}
+
+/* 导航栏 */
+.navbar {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	height: 44px;
+	padding: 0 15px;
+	padding-top: env(safe-area-inset-top);
+	background: #ffffff;
+	border-bottom: 1px solid #e0e0e0;
+}
+
+.nav-back {
+	width: 40px;
+	height: 40px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back text {
+	font-size: 24px;
+	color: #333333;
+}
+
+.nav-title {
+	flex: 1;
+	text-align: center;
+	font-size: 17px;
+	font-weight: 500;
+	color: #333333;
+}
+
+.nav-status {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.status-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: #cccccc;
+	margin-right: 6px;
+}
+
+.status-dot.status-online {
+	background: #4caf50;
+	box-shadow: 0 0 8px rgba(76, 175, 80, 0.5);
+}
+
+.status-text {
+	font-size: 12px;
+	color: #999999;
+}
+
+/* 错误提示 */
+.error-toast {
+	position: fixed;
+	top: 100px;
+	left: 50%;
+	transform: translateX(-50%);
+	background: rgba(0, 0, 0, 0.8);
+	color: #ffffff;
+	padding: 12px 20px;
+	border-radius: 8px;
+	z-index: 9999;
+	max-width: 80%;
+}
+
+.error-toast text {
+	font-size: 14px;
+}
+</style>
