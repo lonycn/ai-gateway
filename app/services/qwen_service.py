@@ -221,7 +221,7 @@ class QwenTTSService:
         )
 
     async def synthesize(
-        self, text: str, voice: Optional[str] = None, format: str = "mp3"
+        self, text: str, voice: Optional[str] = None, format: str = "mp3", stream: bool = False
     ) -> bytes:
         """
         Synthesize text to speech using DashScope Python SDK
@@ -259,17 +259,25 @@ class QwenTTSService:
                         text=text,
                         voice=voice_to_use,
                         language_type="Chinese",
-                        stream=False,
+                        stream=stream,
                     )
+
+                    # Log response structure for debugging
+                    logger.debug(f"TTS Response type: {type(response)}")
+                    logger.debug(f"TTS Response attributes: {dir(response)}")
+                    if hasattr(response, "output"):
+                        logger.debug(f"TTS Response.output attributes: {dir(response.output)}")
 
                     # Get audio URL from response
                     if hasattr(response, "output") and hasattr(response.output, "audio"):
                         audio_url = response.output.audio.url
+                        logger.info(f"Got audio URL from Qwen3-TTS: {audio_url}")
                         # Download audio from URL
                         audio_response = requests.get(audio_url, timeout=30)
                         audio_response.raise_for_status()
                         return audio_response.content
                     else:
+                        logger.error(f"Qwen3-TTS response structure: {response}")
                         raise ValueError("No audio URL in Qwen3-TTS response")
 
                 audio_data = await loop.run_in_executor(None, _call_qwen3_tts)

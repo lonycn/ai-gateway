@@ -1,0 +1,1314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Gateway - 语音对话演示</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .header {
+            background: rgba(0,0,0,0.1);
+            backdrop-filter: blur(10px);
+            padding: 20px;
+            text-align: center;
+            color: white;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            opacity: 0.9;
+        }
+
+        .container {
+            flex: 1;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .settings-panel {
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+
+        .settings-row {
+            display: flex;
+            gap: 30px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .setting-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 24px;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #ccc;
+            transition: .4s;
+            border-radius: 24px;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+
+        input:checked + .slider {
+            background-color: #667eea;
+        }
+
+        input:checked + .slider:before {
+            transform: translateX(26px);
+        }
+
+        .setting-label {
+            font-weight: 500;
+            color: #333;
+        }
+
+        .chat-container {
+            flex: 1;
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .messages {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+            min-height: 400px;
+        }
+
+        .message {
+            display: flex;
+            margin-bottom: 15px;
+            align-items: flex-start;
+        }
+
+        .message.user {
+            justify-content: flex-end;
+        }
+
+        .message.assistant {
+            justify-content: flex-start;
+        }
+
+        .avatar {
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            margin: 0 10px;
+            flex-shrink: 0;
+        }
+
+        .message.user .avatar {
+            background: #667eea;
+            order: 2;
+        }
+
+        .message.assistant .avatar {
+            background: #f0f0f0;
+        }
+
+        .message-content {
+            max-width: 70%;
+            padding: 12px 16px;
+            border-radius: 18px;
+            word-wrap: break-word;
+        }
+
+        .message.user .message-content {
+            background: #667eea;
+            color: white;
+            border-bottom-right-radius: 5px;
+        }
+
+        .message.assistant .message-content {
+            background: #f0f0f0;
+            color: #333;
+            border-bottom-left-radius: 5px;
+        }
+
+        .audio-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        .audio-player {
+            flex: 1;
+            height: 30px;
+        }
+
+        .play-button {
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 15px;
+            width: 30px;
+            height: 30px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+        }
+
+        .play-button:hover {
+            background: #5a6fd8;
+        }
+
+        .input-area {
+            padding: 20px;
+            border-top: 1px solid #eee;
+            background: rgba(255,255,255,0.7);
+        }
+
+        .input-container {
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+        }
+
+        .message-input {
+            flex: 1;
+            border: 2px solid #e1e5e9;
+            border-radius: 20px;
+            padding: 10px 15px;
+            font-size: 1rem;
+            resize: none;
+            max-height: 100px;
+            min-height: 40px;
+            outline: none;
+            transition: border-color 0.3s ease;
+        }
+
+        .message-input:focus {
+            border-color: #667eea;
+        }
+
+        .send-button {
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            transition: all 0.3s ease;
+        }
+
+        .send-button:hover {
+            background: #5a6fd8;
+            transform: scale(1.05);
+        }
+
+        .send-button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .loading {
+            opacity: 0.6;
+        }
+
+        .audio-wave {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            margin-left: 10px;
+        }
+
+        .wave-bar {
+            width: 3px;
+            height: 10px;
+            background: #667eea;
+            border-radius: 2px;
+            animation: wave 1s infinite ease-in-out;
+        }
+
+        .wave-bar:nth-child(2) { animation-delay: 0.1s; }
+        .wave-bar:nth-child(3) { animation-delay: 0.2s; }
+        .wave-bar:nth-child(4) { animation-delay: 0.3s; }
+
+        @keyframes wave {
+            0%, 40%, 100% { transform: scaleY(0.4); }
+            20% { transform: scaleY(1); }
+        }
+
+        .api-info {
+            background: rgba(255,255,255,0.9);
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 20px;
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        .asr-controls {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            margin-top: 15px;
+            padding: 15px;
+            background: rgba(243, 244, 246, 0.8);
+            border-radius: 10px;
+            flex-wrap: wrap;
+        }
+
+        .asr-button {
+            background: #f59e0b;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        .asr-button:hover {
+            background: #d97706;
+            transform: scale(1.05);
+        }
+
+        .asr-button.recording {
+            background: #ef4444;
+            animation: pulse 1.5s infinite;
+        }
+
+        .asr-button.processing {
+            background: #3b82f6;
+        }
+
+        .asr-button:disabled {
+            background: #9ca3af;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+
+        .asr-status {
+            flex: 1;
+            min-width: 200px;
+        }
+
+        .asr-status-text {
+            font-weight: 500;
+            margin-bottom: 5px;
+        }
+
+        .asr-result {
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            padding: 10px;
+            min-height: 40px;
+            font-style: italic;
+            color: #374151;
+        }
+
+        .asr-interim {
+            color: #9ca3af;
+        }
+
+        .asr-final {
+            color: #111827;
+            font-weight: 500;
+        }
+
+        .select-input {
+            padding: 8px 12px;
+            border: 2px solid #e1e5e9;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            background: white;
+            outline: none;
+            transition: border-color 0.3s ease;
+        }
+
+        .select-input:focus {
+            border-color: #667eea;
+        }
+
+        .settings-section {
+            margin-bottom: 15px;
+        }
+
+        .settings-section h3 {
+            margin-bottom: 10px;
+            color: #374151;
+            font-size: 1rem;
+            border-bottom: 1px solid #e5e7eb;
+            padding-bottom: 5px;
+        }
+
+        .back-link {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(255,255,255,0.2);
+            backdrop-filter: blur(10px);
+            color: white;
+            text-decoration: none;
+            padding: 10px 15px;
+            border-radius: 20px;
+            transition: all 0.3s ease;
+            z-index: 1000;
+        }
+
+        .back-link:hover {
+            background: rgba(255,255,255,0.3);
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 10px;
+            }
+
+            .settings-row {
+                flex-direction: column;
+                gap: 15px;
+            }
+
+            .message-content {
+                max-width: 85%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <a href="index.html" class="back-link">← 返回首页</a>
+
+    <div class="header">
+        <h1>🎤 语音对话演示</h1>
+        <p>体验AI语音合成与语音识别功能，支持Chrome内置ASR和阿里云ASR</p>
+    </div>
+
+    <div class="container">
+        <div class="settings-panel">
+            <!-- TTS语音合成设置 -->
+            <div class="settings-section">
+                <h3>🎵 语音合成 (TTS) 设置</h3>
+                <div class="settings-row">
+                    <div class="setting-item">
+                        <label class="switch">
+                            <input type="checkbox" id="realAiToggle">
+                            <span class="slider"></span>
+                        </label>
+                        <span class="setting-label">使用真实通义千问 (文本+语音TTS)</span>
+                    </div>
+
+                    <div class="setting-item">
+                        <label class="switch">
+                            <input type="checkbox" id="voiceToggle" checked>
+                            <span class="slider"></span>
+                        </label>
+                        <span class="setting-label">启用语音回复</span>
+                    </div>
+
+                    <div class="setting-item">
+                        <label class="switch">
+                            <input type="checkbox" id="streamToggle">
+                            <span class="slider"></span>
+                        </label>
+                        <span class="setting-label">流式语音输出</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ASR语音识别设置 -->
+            <div class="settings-section">
+                <h3>🎤 语音识别 (ASR) 设置</h3>
+                <div class="settings-row">
+                    <div class="setting-item">
+                        <label class="switch">
+                            <input type="checkbox" id="asrToggle">
+                            <span class="slider"></span>
+                        </label>
+                        <span class="setting-label">启用语音识别输入</span>
+                    </div>
+
+                    <div class="setting-item">
+                        <span class="setting-label">ASR提供商:</span>
+                        <select id="asrProvider" class="select-input">
+                            <option value="chrome">Chrome内置 (Web Speech API)</option>
+                            <option value="alibaba">阿里云百炼ASR</option>
+                        </select>
+                    </div>
+
+                    <div class="setting-item">
+                        <span class="setting-label">识别语言:</span>
+                        <select id="asrLanguage" class="select-input">
+                            <option value="zh-CN">中文 (普通话)</option>
+                            <option value="en-US">英语 (美国)</option>
+                            <option value="ja-JP">日语</option>
+                            <option value="ko-KR">韩语</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- ASR控制面板 -->
+                <div class="asr-controls" id="asrControls" style="display: none;">
+                    <button id="asrButton" class="asr-button" onclick="toggleASR()">🎤</button>
+                    <div class="asr-status">
+                        <div class="asr-status-text" id="asrStatusText">点击麦克风开始语音识别</div>
+                        <div class="asr-result" id="asrResult">识别结果将在这里显示...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="chat-container">
+            <div class="messages" id="messages">
+                <div class="message assistant">
+                    <div class="avatar">🤖</div>
+                    <div class="message-content">
+                        你好！我是AI语音助手。你可以发送消息，我会用语音回复你。试试发送包含"markdown"的消息来体验丰富格式！
+                        <div class="audio-controls">
+                            <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px;">
+                                <button class="play-button" onclick="playWelcomeAudio()">▶</button>
+                                <span style="font-size: 0.8rem; color: #666;">点击播放欢迎语音</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="input-area">
+                <div class="input-container">
+                    <textarea id="messageInput"
+                              class="message-input"
+                              placeholder="输入你的消息..."
+                              rows="1"></textarea>
+                    <button id="sendButton" class="send-button" onclick="sendMessage()">🎤</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="api-info">
+            <strong>🔗 TTS语音合成接口:</strong> POST /api/voice<br>
+            <strong>📝 参数模式1:</strong> { "message": "用户消息", "useRealAI": true/false, "streaming": true/false } - 自动生成文本并TTS<br>
+            <strong>📝 参数模式2:</strong> { "text": "要合成的文本", "useRealAI": true/false, "streaming": true/false } - 直接TTS已有文本<br>
+            <strong>🎵 返回:</strong> audio/mpeg 格式音频数据<br><br>
+
+            <strong>🔗 ASR语音识别接口:</strong> POST /api/asr/recognize<br>
+            <strong>📝 参数:</strong> { "audioUrl": "音频文件URL", "language": "zh-cn", "format": "wav" } - 音频文件识别<br>
+            <strong>🔗 ASR流式识别:</strong> POST /api/asr/stream - WebSocket连接进行实时语音识别<br>
+            <strong>🎤 返回:</strong> { "success": true, "result": { "text": "识别文本", "confidence": 0.95 } }
+        </div>
+    </div>
+
+    <script>
+        const messagesContainer = document.getElementById('messages');
+        const messageInput = document.getElementById('messageInput');
+        const sendButton = document.getElementById('sendButton');
+
+        // ASR相关变量
+        let recognition = null;
+        let isRecording = false;
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let asrWebSocket = null;
+
+        // 自动调整textarea高度
+        messageInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 100) + 'px';
+        });
+
+        // 回车发送消息
+        messageInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        async function sendMessage() {
+            const message = messageInput.value.trim();
+            if (!message) return;
+
+            const useRealAI = document.getElementById('realAiToggle').checked;
+            const voiceEnabled = document.getElementById('voiceToggle').checked;
+            const streaming = document.getElementById('streamToggle').checked;
+
+            // 添加用户消息
+            addMessage(message, 'user');
+            messageInput.value = '';
+            messageInput.style.height = 'auto';
+
+            // 禁用发送按钮
+            sendButton.disabled = true;
+            sendButton.innerHTML = '⏳';
+
+            try {
+                if (voiceEnabled) {
+                    // 语音模式
+                    await handleVoiceResponse(message, useRealAI, streaming);
+                } else {
+                    // 纯文本模式
+                    await handleTextResponse(message, useRealAI);
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                addMessage('抱歉，服务出现错误，请稍后重试。', 'assistant');
+            } finally {
+                // 恢复发送按钮
+                sendButton.disabled = false;
+                sendButton.innerHTML = '🎤';
+            }
+        }
+
+        async function handleVoiceResponse(message, useRealAI, streaming) {
+            // 添加机器人回复的临时消息占位符
+            const tempMessageId = addMessage('正在生成语音回复...', 'assistant', true);
+
+            try {
+                // 第一步：调用 /api/chat 获取文本回复
+                updateMessage(tempMessageId, '正在生成文本回复...', true);
+                const textResponse = await getTextResponse(message, useRealAI);
+
+                // 第二步：更新消息内容显示文本，移除加载状态
+                updateMessage(tempMessageId, textResponse, false);
+
+                // 第三步：添加语音合成状态提示
+                addVoiceSynthesisStatus(tempMessageId, '正在合成语音...');
+
+                const response = await fetch('/api/voice', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        text: textResponse,  // 使用已生成的文本，而不是原始message
+                        useRealAI: useRealAI,
+                        streaming: streaming
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                // 第四步：移除合成状态，添加音频控件
+                removeVoiceSynthesisStatus(tempMessageId);
+                const audioBlob = await response.blob();
+                addAudioControls(tempMessageId, audioBlob, useRealAI);
+
+            } catch (error) {
+                removeVoiceSynthesisStatus(tempMessageId);
+                updateMessage(tempMessageId, '语音合成失败，请稍后重试。', false);
+                throw error;
+            }
+        }
+
+        async function handleTextResponse(message, useRealAI) {
+            const response = await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    message: message,
+                    useRealAI: useRealAI
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+
+            const data = await response.json();
+            const content = data.result?.response || '无回复内容';
+
+            addMessage(content, 'assistant');
+        }
+
+        async function getTextResponse(message, useRealAI) {
+            const response = await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    message: message,
+                    useRealAI: useRealAI
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+
+            const data = await response.json();
+            return data.result?.response || '无回复内容';
+        }
+
+        function addMessage(content, sender, isTemp = false) {
+            const messageId = 'msg_' + Date.now();
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${sender}`;
+            messageDiv.id = messageId;
+
+            const avatar = document.createElement('div');
+            avatar.className = 'avatar';
+            avatar.textContent = sender === 'user' ? '👤' : '🤖';
+
+            const messageContent = document.createElement('div');
+            messageContent.className = 'message-content';
+
+            if (sender === 'assistant' && content && typeof marked !== 'undefined') {
+                try {
+                    messageContent.innerHTML = marked.parse(content);
+                } catch (e) {
+                    messageContent.textContent = content;
+                }
+            } else {
+                messageContent.textContent = content;
+            }
+
+            if (isTemp) {
+                messageContent.classList.add('loading');
+                const waveDiv = document.createElement('div');
+                waveDiv.className = 'audio-wave';
+                waveDiv.innerHTML = '<div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>';
+                messageContent.appendChild(waveDiv);
+            }
+
+            messageDiv.appendChild(avatar);
+            messageDiv.appendChild(messageContent);
+
+            messagesContainer.appendChild(messageDiv);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+
+            return messageId;
+        }
+
+        function updateMessage(messageId, content, keepLoading = false) {
+            const messageElement = document.getElementById(messageId);
+            if (messageElement) {
+                const messageContent = messageElement.querySelector('.message-content');
+
+                if (!keepLoading) {
+                    messageContent.classList.remove('loading');
+
+                    // 移除音频波形
+                    const audioWave = messageContent.querySelector('.audio-wave');
+                    if (audioWave) {
+                        audioWave.remove();
+                    }
+                }
+
+                if (content && typeof marked !== 'undefined') {
+                    try {
+                        messageContent.innerHTML = marked.parse(content);
+                    } catch (e) {
+                        messageContent.textContent = content;
+                    }
+                } else {
+                    messageContent.textContent = content;
+                }
+
+                // 如果保持加载状态，重新添加音频波形
+                if (keepLoading && !messageContent.querySelector('.audio-wave')) {
+                    const waveDiv = document.createElement('div');
+                    waveDiv.className = 'audio-wave';
+                    waveDiv.innerHTML = '<div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>';
+                    messageContent.appendChild(waveDiv);
+                }
+            }
+        }
+
+        function addVoiceSynthesisStatus(messageId, statusText) {
+            const messageElement = document.getElementById(messageId);
+            if (messageElement) {
+                const messageContent = messageElement.querySelector('.message-content');
+
+                // 添加语音合成状态提示
+                const statusDiv = document.createElement('div');
+                statusDiv.className = 'voice-synthesis-status';
+                statusDiv.style.fontSize = '0.8rem';
+                statusDiv.style.color = '#666';
+                statusDiv.style.marginTop = '10px';
+                statusDiv.style.fontStyle = 'italic';
+                statusDiv.innerHTML = `🎵 ${statusText}`;
+
+                messageContent.appendChild(statusDiv);
+            }
+        }
+
+        function removeVoiceSynthesisStatus(messageId) {
+            const messageElement = document.getElementById(messageId);
+            if (messageElement) {
+                const messageContent = messageElement.querySelector('.message-content');
+                const statusDiv = messageContent.querySelector('.voice-synthesis-status');
+                if (statusDiv) {
+                    statusDiv.remove();
+                }
+            }
+        }
+
+        function addAudioControls(messageId, audioBlob, useRealAI = false) {
+            const messageElement = document.getElementById(messageId);
+            if (messageElement && audioBlob.size > 0) {
+                const messageContent = messageElement.querySelector('.message-content');
+
+                const audioControls = document.createElement('div');
+                audioControls.className = 'audio-controls';
+
+                try {
+                    const audioUrl = URL.createObjectURL(audioBlob);
+                    const audio = document.createElement('audio');
+                    audio.className = 'audio-player';
+                    audio.src = audioUrl;
+                    audio.style.display = 'none'; // 隐藏默认控件，只使用自定义播放按钮
+
+                    const playButton = document.createElement('button');
+                    playButton.className = 'play-button';
+                    playButton.innerHTML = '▶';
+                    playButton.onclick = () => {
+                        if (audio.paused) {
+                            audio.play().catch(error => {
+                                console.error('音频播放失败:', error);
+                                alert('音频播放失败。这可能是因为音频格式不支持或音频数据无效。');
+                            });
+                            playButton.innerHTML = '⏸';
+                        } else {
+                            audio.pause();
+                            playButton.innerHTML = '▶';
+                        }
+                    };
+
+                    audio.onended = () => {
+                        playButton.innerHTML = '▶';
+                    };
+
+                    audio.onerror = (error) => {
+                        console.error('音频加载错误:', error);
+                        playButton.innerHTML = '❌';
+                        playButton.onclick = () => {
+                            alert('音频文件无效或不支持当前格式。');
+                        };
+                    };
+
+                    // 创建音频控件容器
+                    const audioContainer = document.createElement('div');
+                    audioContainer.style.display = 'flex';
+                    audioContainer.style.alignItems = 'center';
+                    audioContainer.style.gap = '10px';
+                    audioContainer.style.marginTop = '10px';
+
+                    audioContainer.appendChild(playButton);
+
+                    // 添加播放时长显示
+                    const durationSpan = document.createElement('span');
+                    durationSpan.style.fontSize = '0.8rem';
+                    durationSpan.style.color = '#666';
+                    durationSpan.textContent = '语音时长：计算中...';
+
+                    audio.onloadedmetadata = () => {
+                        const duration = Math.round(audio.duration);
+                        durationSpan.textContent = `语音时长：${duration}秒`;
+                    };
+
+                    audioContainer.appendChild(durationSpan);
+                    audioContainer.appendChild(audio);
+
+                    audioControls.appendChild(audioContainer);
+                    messageContent.appendChild(audioControls);
+
+                    // 添加说明文本
+                    const infoText = document.createElement('div');
+                    infoText.style.fontSize = '0.8rem';
+                    infoText.style.marginTop = '5px';
+
+                    if (useRealAI) {
+                        infoText.innerHTML = '🎵 <strong>真实TTS语音合成完成</strong> (阿里云通义千问TTS)';
+                        infoText.style.color = '#4CAF50';
+                    } else {
+                        infoText.textContent = '🎵 模拟语音合成完成 (演示模式)';
+                        infoText.style.color = '#666';
+                    }
+
+                    messageContent.appendChild(infoText);
+
+                } catch (error) {
+                    console.error('音频处理错误:', error);
+
+                    // 添加错误提示
+                    const errorDiv = document.createElement('div');
+                    errorDiv.style.color = '#ff6b6b';
+                    errorDiv.style.fontSize = '0.8rem';
+                    errorDiv.style.marginTop = '10px';
+                    errorDiv.innerHTML = '⚠️ 音频播放暂不可用 (模拟模式)';
+
+                    audioControls.appendChild(errorDiv);
+                    messageContent.appendChild(audioControls);
+                }
+            }
+        }
+
+        function playWelcomeAudio() {
+            // 模拟播放欢迎音频
+            alert('欢迎使用AI语音助手！这里是模拟的欢迎音频播放。');
+        }
+
+        // 动态加载marked.js用于Markdown渲染
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/marked/marked.min.js';
+        document.head.appendChild(script);
+
+        // ==================== ASR语音识别功能 ====================
+
+        // ASR设置控制
+        document.getElementById('asrToggle').addEventListener('change', function() {
+            const asrControls = document.getElementById('asrControls');
+            if (this.checked) {
+                asrControls.style.display = 'flex';
+                initializeASR();
+            } else {
+                asrControls.style.display = 'none';
+                stopASR();
+            }
+        });
+
+        // ASR提供商切换
+        document.getElementById('asrProvider').addEventListener('change', function() {
+            stopASR();
+            updateASRStatus('已切换到 ' + (this.value === 'chrome' ? 'Chrome内置ASR' : '阿里云ASR'));
+        });
+
+        // 初始化ASR
+        function initializeASR() {
+            const provider = document.getElementById('asrProvider').value;
+
+            if (provider === 'chrome') {
+                initializeChromeASR();
+            } else if (provider === 'alibaba') {
+                updateASRStatus('阿里云ASR已准备就绪，点击麦克风开始录音');
+            }
+        }
+
+        // 初始化Chrome Web Speech API
+        function initializeChromeASR() {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                updateASRStatus('❌ 当前浏览器不支持Web Speech API');
+                return;
+            }
+
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRecognition();
+
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = document.getElementById('asrLanguage').value;
+
+            recognition.onstart = function() {
+                updateASRStatus('🎤 正在监听...（Chrome内置ASR）');
+                updateASRButton('recording');
+            };
+
+            recognition.onresult = function(event) {
+                let interimTranscript = '';
+                let finalTranscript = '';
+
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const transcript = event.results[i][0].transcript;
+                    if (event.results[i].isFinal) {
+                        finalTranscript += transcript;
+                    } else {
+                        interimTranscript += transcript;
+                    }
+                }
+
+                displayASRResult(finalTranscript, interimTranscript);
+
+                if (finalTranscript) {
+                    messageInput.value = finalTranscript;
+                    messageInput.dispatchEvent(new Event('input'));
+                }
+            };
+
+            recognition.onerror = function(event) {
+                updateASRStatus('❌ 识别错误: ' + event.error);
+                updateASRButton('idle');
+                isRecording = false;
+            };
+
+            recognition.onend = function() {
+                updateASRStatus('识别结束');
+                updateASRButton('idle');
+                isRecording = false;
+            };
+
+            updateASRStatus('Chrome ASR已准备就绪，点击麦克风开始识别');
+        }
+
+        // 切换ASR录音状态
+        function toggleASR() {
+            if (isRecording) {
+                stopASR();
+            } else {
+                startASR();
+            }
+        }
+
+        // 开始ASR识别
+        function startASR() {
+            const provider = document.getElementById('asrProvider').value;
+
+            if (provider === 'chrome') {
+                startChromeASR();
+            } else if (provider === 'alibaba') {
+                startAlibabaASR();
+            }
+        }
+
+        // 开始Chrome ASR
+        function startChromeASR() {
+            if (!recognition) {
+                initializeChromeASR();
+                return;
+            }
+
+            try {
+                recognition.start();
+                isRecording = true;
+            } catch (error) {
+                console.error('ASR启动失败:', error);
+                updateASRStatus('❌ ASR启动失败');
+            }
+        }
+
+        // 开始阿里云ASR
+        async function startAlibabaASR() {
+            try {
+                updateASRStatus('🎤 正在请求麦克风权限...');
+                updateASRButton('processing');
+
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+                updateASRStatus('🎤 开始录音...（阿里云ASR）');
+                updateASRButton('recording');
+                isRecording = true;
+
+                // 设置录音
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = function(event) {
+                    if (event.data.size > 0) {
+                        audioChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = async function() {
+                    updateASRStatus('🔄 正在处理音频...');
+                    updateASRButton('processing');
+
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    await processAlibabaASR(audioBlob);
+
+                    // 停止录音流
+                    stream.getTracks().forEach(track => track.stop());
+                };
+
+                mediaRecorder.start();
+
+            } catch (error) {
+                console.error('录音失败:', error);
+                updateASRStatus('❌ 录音失败: ' + error.message);
+                updateASRButton('idle');
+                isRecording = false;
+            }
+        }
+
+        // 处理阿里云ASR
+        async function processAlibabaASR(audioBlob) {
+            try {
+                updateASRStatus('🔄 正在转换音频格式...');
+                const { base64Audio, sampleRate } = await convertBlobToWavBase64(audioBlob, 16000);
+
+                const response = await fetch('/api/asr/recognize', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        audioData: base64Audio,
+                        language: document.getElementById('asrLanguage').value.toLowerCase(),
+                        format: 'wav',
+                        sampleRate
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const result = await response.json();
+
+                if (result.success && result.result && result.result.text) {
+                    const recognizedText = result.result.text;
+                    displayASRResult(recognizedText, '');
+                    messageInput.value = recognizedText;
+                    messageInput.dispatchEvent(new Event('input'));
+                    updateASRStatus('✅ 识别完成（阿里云ASR）');
+                } else {
+                    throw new Error(result.error || '识别失败');
+                }
+
+            } catch (error) {
+                console.error('阿里云ASR处理失败:', error);
+                updateASRStatus('❌ 阿里云ASR识别失败: ' + error.message);
+                displayASRResult('识别失败，请重试', '');
+            } finally {
+                updateASRButton('idle');
+                isRecording = false;
+            }
+        }
+
+        async function convertBlobToWavBase64(blob, targetSampleRate) {
+            const arrayBuffer = await blob.arrayBuffer();
+            const audioContext = new AudioContext();
+            const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+            const float32PCM = downsampleToPCM(audioBuffer, targetSampleRate);
+            const wavBuffer = encodeWAV(float32PCM, targetSampleRate);
+            const base64Audio = bufferToBase64(wavBuffer);
+
+            await audioContext.close();
+
+            return { base64Audio, sampleRate: targetSampleRate };
+        }
+
+        function downsampleToPCM(audioBuffer, targetSampleRate) {
+            const channelData = audioBuffer.getChannelData(0);
+            const sourceSampleRate = audioBuffer.sampleRate;
+
+            if (sourceSampleRate === targetSampleRate) {
+                return channelData;
+            }
+
+            const sampleRateRatio = sourceSampleRate / targetSampleRate;
+            const newLength = Math.floor(channelData.length / sampleRateRatio);
+            const downsampled = new Float32Array(newLength);
+
+            let offsetResult = 0;
+            let offsetBuffer = 0;
+            while (offsetResult < downsampled.length) {
+                const nextOffsetBuffer = Math.round((offsetResult + 1) * sampleRateRatio);
+                let accum = 0;
+                let count = 0;
+                for (let i = offsetBuffer; i < nextOffsetBuffer && i < channelData.length; i++) {
+                    accum += channelData[i];
+                    count++;
+                }
+                downsampled[offsetResult] = accum / count;
+                offsetResult++;
+                offsetBuffer = nextOffsetBuffer;
+            }
+
+            return downsampled;
+        }
+
+        function encodeWAV(samples, sampleRate) {
+            const buffer = new ArrayBuffer(44 + samples.length * 2);
+            const view = new DataView(buffer);
+
+            writeString(view, 0, 'RIFF');
+            view.setUint32(4, 36 + samples.length * 2, true);
+            writeString(view, 8, 'WAVE');
+            writeString(view, 12, 'fmt ');
+            view.setUint32(16, 16, true); // PCM chunk size
+            view.setUint16(20, 1, true); // PCM format
+            view.setUint16(22, 1, true); // mono
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * 2, true); // byte rate
+            view.setUint16(32, 2, true); // block align
+            view.setUint16(34, 16, true); // bits per sample
+            writeString(view, 36, 'data');
+            view.setUint32(40, samples.length * 2, true);
+
+            floatTo16BitPCM(view, 44, samples);
+
+            return buffer;
+        }
+
+        function floatTo16BitPCM(dataView, offset, input) {
+            for (let i = 0; i < input.length; i++, offset += 2) {
+                let s = Math.max(-1, Math.min(1, input[i]));
+                dataView.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+            }
+        }
+
+        function writeString(view, offset, string) {
+            for (let i = 0; i < string.length; i++) {
+                view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        }
+
+        function bufferToBase64(buffer) {
+            const bytes = new Uint8Array(buffer);
+            let binary = '';
+            for (let i = 0; i < bytes.byteLength; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return btoa(binary);
+        }
+
+        // 停止ASR识别
+        function stopASR() {
+            isRecording = false;
+            updateASRButton('idle');
+
+            const provider = document.getElementById('asrProvider').value;
+
+            if (provider === 'chrome' && recognition) {
+                try {
+                    recognition.stop();
+                } catch (error) {
+                    console.error('停止Chrome ASR失败:', error);
+                }
+                updateASRStatus('Chrome ASR已停止');
+            } else if (provider === 'alibaba' && mediaRecorder) {
+                try {
+                    if (mediaRecorder.state === 'recording') {
+                        mediaRecorder.stop();
+                    }
+                } catch (error) {
+                    console.error('停止阿里云ASR失败:', error);
+                }
+                updateASRStatus('阿里云ASR已停止');
+            }
+        }
+
+        // 更新ASR状态显示
+        function updateASRStatus(statusText) {
+            document.getElementById('asrStatusText').textContent = statusText;
+        }
+
+        // 更新ASR按钮状态
+        function updateASRButton(state) {
+            const button = document.getElementById('asrButton');
+            const statusIcons = {
+                idle: '🎤',
+                recording: '🔴',
+                processing: '🔄'
+            };
+
+            button.className = 'asr-button';
+            button.innerHTML = statusIcons[state] || '🎤';
+
+            if (state === 'recording') {
+                button.classList.add('recording');
+            } else if (state === 'processing') {
+                button.classList.add('processing');
+            }
+
+            button.disabled = (state === 'processing');
+        }
+
+        // 显示ASR识别结果
+        function displayASRResult(finalText, interimText) {
+            const resultDiv = document.getElementById('asrResult');
+
+            if (finalText) {
+                resultDiv.innerHTML = `<span class="asr-final">${finalText}</span>`;
+            } else if (interimText) {
+                resultDiv.innerHTML = `<span class="asr-interim">${interimText}</span>`;
+            } else {
+                resultDiv.textContent = '识别结果将在这里显示...';
+            }
+        }
+
+        // 语言切换时更新Chrome ASR
+        document.getElementById('asrLanguage').addEventListener('change', function() {
+            if (recognition && document.getElementById('asrProvider').value === 'chrome') {
+                recognition.lang = this.value;
+                updateASRStatus('语言已切换为: ' + this.options[this.selectedIndex].text);
+            }
+        });
+
+        // 页面卸载时清理资源
+        window.addEventListener('beforeunload', function() {
+            stopASR();
+            if (asrWebSocket) {
+                asrWebSocket.close();
+            }
+        });
+    </script>
+</body>
+</html>

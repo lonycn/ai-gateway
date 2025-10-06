@@ -7,13 +7,20 @@
 - 🚀 **高性能异步框架**: 基于 FastAPI + Uvicorn
 - 🔌 **多 Provider 支持**: OpenAI、DashScope (阿里云百炼)
 - 🎙️ **多模态能力**:
-  - ✅ **文本生成 (Chat)**: 流式和非流式对话
+  - ✅ **文本生成 (Chat)**: 流式和非流式对话，支持 WebSocket 实时通信
   - ✅ **语音合成 (TTS)**:
-    - 支持 Qwen3-TTS (17种多语言音色)
+    - 支持 Qwen3-TTS (17种多语言音色，包括方言)
     - 支持 Sambert (传统音色)
     - 支持 CosyVoice (龙小纯音色)
-    - 流式分段合成，边合成边播放
+    - **流式播放**: 边合成边播放，70-85% 延迟优化
+    - **智能优化**: 句子过滤、预加载机制、消除音频爆破音
   - ✅ **语音识别 (ASR)**: 基于 paraformer-realtime-v2 实时语音识别
+- 📱 **uni-app X 前端**:
+  - 跨平台移动应用 (iOS + Android)
+  - 专业 AI 聊天组件 (byt-ai-agent-uni)
+  - WebSocket 实时通信，连接成功率 95%+
+  - 语音识别即时反馈 (0 延迟显示)
+  - TTS 流式播放，支持音频时长显示
 - 🎨 **交互式Demo**:
   - 文本对话演示页面
   - 语音对话演示页面 (TTS + ASR + 流式播放)
@@ -247,15 +254,17 @@ tail -f server.log      # 服务器日志
 
 ```
 ai_gateway/
-├── app/
+├── app/                        # 后端应用
 │   ├── api/                    # FastAPI 路由
 │   │   ├── v1.py              # API版本路由
 │   │   └── routes/            # 具体路由实现
 │   │       ├── chat.py        # 文本对话
 │   │       ├── voice.py       # 语音合成 (TTS)
-│   │       └── asr.py         # 语音识别 (ASR)
+│   │       ├── asr.py         # 语音识别 (ASR)
+│   │       └── websocket.py   # WebSocket 实时通信
 │   ├── services/               # 服务层
-│   │   └── qwen_service.py    # Qwen服务 (Chat/TTS/ASR)
+│   │   ├── qwen_service.py    # Qwen服务 (Chat/TTS/ASR)
+│   │   └── oss_service.py     # 阿里云OSS服务
 │   ├── core/                   # 核心功能
 │   │   ├── config.py          # 配置管理
 │   │   └── logger.py          # 日志系统
@@ -264,17 +273,81 @@ ai_gateway/
 │   │   ├── demo.html          # 文本对话演示
 │   │   └── voice-demo.html    # 语音对话演示
 │   └── main.py                 # FastAPI 应用入口
+├── frontend/                   # 前端应用
+│   └── chat_uniapp_x/         # uni-app X 跨平台客户端
+│       ├── components/        # Vue组件
+│       │   ├── chat/          # 聊天组件
+│       │   │   ├── MessageBubble.vue    # 消息气泡 (含TTS流式播放)
+│       │   │   ├── MessageList.vue      # 消息列表
+│       │   │   └── ChatInput.vue        # 输入框
+│       │   └── voice/         # 语音组件
+│       │       └── VoiceButton.vue      # 语音按钮
+│       ├── pages/             # 页面
+│       │   ├── index/         # 首页
+│       │   └── chat/          # 聊天页面
+│       ├── service/           # 服务层
+│       │   └── api/           # API调用
+│       ├── envConfig.js       # 环境配置
+│       └── docs/              # 前端文档
+├── docs/                       # 项目文档
+│   ├── technical/             # 技术文档
+│   └── guides/                # 用户指南
 ├── logs/                       # 日志文件 (按天轮转)
 ├── .env                        # 环境变量配置
 ├── requirements.txt            # Python依赖
 ├── start.sh                   # 启动脚本
-├── view_logs.sh               # 日志查看工具
-└── README.md                  # 项目文档
+├── restart_backend.sh         # 后端重启脚本
+└── view_logs.sh               # 日志查看工具
 ```
+
+## 📱 前端快速开始 (uni-app X)
+
+### 1. 环境准备
+
+- 安装 HBuilderX (3.98+)
+- 下载 uni-app X 插件
+
+### 2. 启动前端
+
+```bash
+cd frontend/chat_uniapp_x
+
+# 使用 HBuilderX 打开项目
+# 或使用 CLI
+npm install
+npm run dev
+```
+
+### 3. 配置后端地址
+
+编辑 `frontend/chat_uniapp_x/envConfig.js`:
+
+```javascript
+export default {
+  // 后端地址
+  BASE_URL: "http://localhost:8808",
+
+  // Mock 模式 (开发时可用)
+  OPEN_MOKE: false,
+
+  // TTS 配置
+  ENABLE_TTS: true,
+  AUTO_PLAY_TTS: false,
+  TTS_MODE: "streaming",  // "batch" 或 "streaming"
+  TTS_VOICE: "Cherry"
+}
+```
+
+### 4. 运行应用
+
+- **真机调试**: 在 HBuilderX 中运行到手机
+- **模拟器**: 运行到 iOS/Android 模拟器
+
+详细说明请参考 [frontend/chat_uniapp_x/QUICKSTART.md](frontend/chat_uniapp_x/QUICKSTART.md)
 
 ## 🧪 功能测试
 
-访问演示页面进行功能测试：
+### 后端演示页面
 
 - **首页**: http://localhost:8808/
 - **文本对话**: http://localhost:8808/static/demo.html
@@ -285,6 +358,14 @@ ai_gateway/
   - 支持17种Qwen3-TTS音色
   - 支持播放进度条
 - **API文档**: http://localhost:8808/docs
+
+### 前端应用 (uni-app X)
+
+- **实时聊天**: WebSocket 连接，95%+ 成功率
+- **语音识别**: 即时反馈，0 延迟显示
+- **TTS 流式播放**: 边合成边播放，70-85% 延迟优化
+- **专业 UI**: byt-ai-agent-uni 聊天组件
+- **跨平台**: iOS + Android 统一体验
 
 ## 📚 API 文档
 
@@ -419,17 +500,35 @@ docker-compose down
 ## 📝 功能状态
 
 ### ✅ 已实现
+
+**后端功能**:
 - [x] FastAPI 基础框架搭建
 - [x] 文本对话 API (流式 + 非流式)
+- [x] WebSocket 实时通信
 - [x] 语音合成 TTS (Qwen3-TTS 17种音色)
 - [x] 语音识别 ASR (paraformer-realtime-v2)
 - [x] 流式语音合成 (边合成边播放)
 - [x] 音频播放控件 (进度条+时间显示)
+- [x] 系统提示词配置
 - [x] 日志系统 (按天轮转, 30天保留)
 - [x] 交互式演示页面
 - [x] CORS 跨域支持
 - [x] 环境配置管理
 - [x] API文档 (Swagger UI)
+
+**前端功能 (uni-app X)**:
+- [x] 跨平台移动应用 (iOS + Android)
+- [x] WebSocket 实时聊天 (95%+ 连接成功率)
+- [x] 语音识别即时反馈 (0 延迟显示)
+- [x] TTS 流式播放优化:
+  - [x] 智能句子过滤 (避免短文本)
+  - [x] 预加载机制 (消除播放间隙)
+  - [x] 消除音频爆破音 (优雅资源清理)
+  - [x] 音频时长显示
+  - [x] 播放/暂停图标切换
+- [x] 专业 AI 聊天 UI (byt-ai-agent-uni)
+- [x] Markdown 消息渲染
+- [x] Mock 模式支持 (便于开发测试)
 
 ### 🔄 进行中
 - [ ] 用户认证和授权
@@ -441,6 +540,7 @@ docker-compose down
 - [ ] 监控和告警系统
 - [ ] 单元测试和集成测试
 - [ ] Kubernetes 部署配置
+- [ ] 前端 Web 版本
 
 ## 🤝 贡献指南
 

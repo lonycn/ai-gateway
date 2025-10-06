@@ -104,6 +104,12 @@ grafana/data/
 # Docker
 docker-compose.override.yml
 
-docs/
-
+# Frontend build artifacts
 frontend/chat_uniapp_x/unpackage/
+frontend/chat_uniapp_x/node_modules/
+frontend/chat_uniapp_x/.hbuilderx/
+frontend/chat_uniapp_x/dist/
+
+# Server logs
+server.log
+nohup.out

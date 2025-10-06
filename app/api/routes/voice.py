@@ -62,8 +62,11 @@ async def synthesize_voice(request: VoiceRequest):
         if request.useRealAI:
             # Use real Qwen TTS
             try:
+                # Note: streaming parameter is used for frontend flow control,
+                # but backend always uses stream=False because DashScope TTS
+                # doesn't support true audio streaming (it returns URL after generation)
                 audio_bytes = await qwen_tts.synthesize(
-                    text=text_to_synthesize, voice=request.voice
+                    text=text_to_synthesize, voice=request.voice, stream=False
                 )
 
                 # Encode Chinese text in header using URL encoding

@@ -41,6 +41,16 @@
                 <!-- Markdown 渲染 -->
                 <rich-text class="bubble-text markdown-content" :nodes="renderedContent"></rich-text>
 
+                <!-- 语音播放控件（在操作按钮上方） -->
+                <view v-if="enableTTS && !loading && message.content" class="voice-player">
+                    <view class="voice-play-control" @tap="toggleTTSPlay">
+                        <text v-if="!ttsPlaying" class="cuIcon-sound"></text>
+                        <text v-else class="cuIcon-suspend"></text>
+                        <text class="voice-play-text">{{ ttsPlaying ? '播放中...' : '语音播放' }}</text>
+                        <text v-if="ttsDuration > 0" class="voice-duration-text">{{ formatTTSDuration(ttsDuration) }}</text>
+                    </view>
+                </view>
+
                 <!-- 操作按钮 -->
                 <view class="bubble-actions" v-if="!loading && message.content">
                     <view class="action-btn" @tap="onCopy">
@@ -66,6 +76,7 @@
 
 <script>
 import AiAvatar from './AiAvatar.vue';
+import { envConfig } from '@/envConfig.js';
 
 export default {
     name: 'MessageBubble',
@@ -94,7 +105,14 @@ export default {
     data() {
         return {
             playing: false,
-            audioContext: null
+            audioContext: null,
+            ttsPlaying: false,
+            ttsAudioContext: null,
+            ttsDuration: 0,
+            ttsStopRequested: false,  // 流式播放停止标志
+            enableTTS: envConfig.ENABLE_TTS,
+            autoPlayTTS: envConfig.AUTO_PLAY_TTS,
+            ttsMode: envConfig.TTS_MODE || 'batch'
         };
     },
     computed: {
@@ -152,9 +170,23 @@ export default {
             return html;
         }
     },
+    watch: {
+        // 监听消息内容变化，实现自动播放
+        'message.content'(newContent, oldContent) {
+            if (this.role === 'ai' && this.enableTTS && this.autoPlayTTS) {
+                // AI 消息内容首次出现时自动播放
+                if (newContent && !oldContent && !this.loading) {
+                    setTimeout(() => {
+                        this.playTTS();
+                    }, 500); // 延迟500ms开始播放
+                }
+            }
+        }
+    },
     beforeUnmount() {
         // 组件销毁时停止播放
         this.stopAudio();
+        this.stopTTS();
     },
     methods: {
         /**
@@ -269,6 +301,20 @@ export default {
         },
 
         /**
+         * 格式化 TTS 时长（秒 → 分:秒 或 秒）
+         */
+        formatTTSDuration(duration) {
+            if (!duration) return '0"';
+            const totalSeconds = Math.round(duration);
+            if (totalSeconds < 60) {
+                return `${totalSeconds}"`;
+            }
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            return `${minutes}:${String(seconds).padStart(2, '0')}`;
+        },
+
+        /**
          * 格式化时间
          */
         formatTime(timestamp) {
@@ -277,6 +323,370 @@ export default {
             const hours = String(date.getHours()).padStart(2, '0');
             const minutes = String(date.getMinutes()).padStart(2, '0');
             return `${hours}:${minutes}`;
+        },
+
+        /**
+         * 切换 TTS 播放/停止
+         */
+        toggleTTSPlay() {
+            if (this.ttsPlaying) {
+                this.stopTTS();
+            } else {
+                this.playTTS();
+            }
+        },
+
+        /**
+         * 播放 TTS 语音
+         */
+        async playTTS() {
+            if (!this.message.content || this.ttsPlaying) {
+                return;
+            }
+
+            try {
+                this.ttsPlaying = true;
+                this.ttsStopRequested = false;  // 重置停止标志
+                this.ttsDuration = 0;  // 重置时长
+
+                // 根据 TTS 模式选择不同的播放策略
+                if (this.ttsMode === 'streaming') {
+                    // 流式模式：边生成边播放（分句播放）
+                    await this.playTTSStreaming();
+                } else {
+                    // 批量模式：生成完成后播放
+                    await this.playTTSBatch();
+                }
+            } catch (error) {
+                console.error('[TTS] 语音合成失败:', error);
+                this.ttsPlaying = false;
+                uni.showToast({
+                    title: '语音合成失败',
+                    icon: 'none'
+                });
+            }
+        },
+
+        /**
+         * 批量模式 TTS 播放
+         */
+        async playTTSBatch() {
+            // 调用后端 TTS 接口
+            const response = await uni.request({
+                url: `${envConfig.API_BASE_URL}/api/voice`,
+                method: 'POST',
+                data: {
+                    text: this.message.content,
+                    voice: envConfig.TTS_VOICE,
+                    useRealAI: true,
+                    streaming: false
+                },
+                responseType: 'arraybuffer',
+                timeout: 30000
+            });
+
+            if (response.statusCode === 200 && response.data) {
+                // 将 arraybuffer 转换为临时文件
+                const tempFilePath = await this.saveTempAudioFile(response.data);
+
+                // 播放音频
+                this.ttsAudioContext = uni.createInnerAudioContext();
+                this.ttsAudioContext.src = tempFilePath;
+
+                this.ttsAudioContext.onCanplay(() => {
+                    // 获取音频时长
+                    this.ttsDuration = this.ttsAudioContext.duration;
+                    console.log('[TTS] 音频时长:', this.ttsDuration);
+                });
+
+                this.ttsAudioContext.onPlay(() => {
+                    console.log('[TTS] 开始播放');
+                });
+
+                this.ttsAudioContext.onEnded(() => {
+                    console.log('[TTS] 播放完成');
+                    this.ttsPlaying = false;
+                    this.ttsAudioContext.destroy();
+                    this.ttsAudioContext = null;
+                });
+
+                this.ttsAudioContext.onError((err) => {
+                    console.error('[TTS] 播放失败:', err);
+                    this.ttsPlaying = false;
+                    this.ttsAudioContext.destroy();
+                    this.ttsAudioContext = null;
+                    uni.showToast({
+                        title: '播放失败',
+                        icon: 'none'
+                    });
+                });
+
+                this.ttsAudioContext.play();
+            } else {
+                throw new Error('TTS 请求失败');
+            }
+        },
+
+        /**
+         * 流式模式 TTS 播放（分句合成播放 + 预加载优化）
+         */
+        async playTTSStreaming() {
+            console.log('[TTS] 使用流式模式 - 分句合成播放 + 预加载');
+
+            // 将文本分句（按句号、问号、感叹号、换行符分割）
+            const sentences = this.splitIntoSentences(this.message.content);
+            console.log(`[TTS] 分割为 ${sentences.length} 个句子:`, sentences);
+
+            if (sentences.length === 0) {
+                console.warn('[TTS] 没有有效句子，使用批量模式');
+                await this.playTTSBatch();
+                return;
+            }
+
+            // 如果只有一句，直接使用批量模式
+            if (sentences.length === 1) {
+                await this.playTTSBatch();
+                return;
+            }
+
+            // 预加载队列：存储合成中的Promise
+            const synthesisQueue = new Map();
+
+            // 预加载函数
+            const preloadSentence = async (index) => {
+                if (index >= sentences.length) return null;
+                if (synthesisQueue.has(index)) return synthesisQueue.get(index);
+
+                const sentence = sentences[index];
+                if (!sentence.trim()) return null;
+
+                console.log(`[TTS] 预加载第 ${index + 1}/${sentences.length} 句: ${sentence.substring(0, 20)}...`);
+
+                const promise = uni.request({
+                    url: `${envConfig.API_BASE_URL}/api/voice`,
+                    method: 'POST',
+                    data: {
+                        text: sentence,
+                        voice: envConfig.TTS_VOICE,
+                        useRealAI: true,
+                        streaming: true
+                    },
+                    responseType: 'arraybuffer',
+                    timeout: 20000
+                }).then(response => {
+                    if (response.statusCode === 200 && response.data) {
+                        return this.saveTempAudioFile(response.data);
+                    } else {
+                        throw new Error(`合成失败: HTTP ${response.statusCode}`);
+                    }
+                }).catch(error => {
+                    console.error(`[TTS] 第 ${index + 1} 句合成失败:`, error);
+                    return null;
+                });
+
+                synthesisQueue.set(index, promise);
+                return promise;
+            };
+
+            // 预加载前2句
+            preloadSentence(0);
+            if (sentences.length > 1) {
+                preloadSentence(1);
+            }
+
+            // 逐句播放（边播放边预加载下一句）
+            for (let i = 0; i < sentences.length; i++) {
+                // 检查是否请求停止
+                if (this.ttsStopRequested) {
+                    console.log('[TTS] 流式播放被中断');
+                    break;
+                }
+
+                const sentence = sentences[i];
+
+                // 跳过空句子
+                if (!sentence.trim()) continue;
+
+                console.log(`[TTS] 播放第 ${i + 1}/${sentences.length} 句`);
+
+                try {
+                    // 获取已预加载的音频文件路径
+                    const tempFilePath = await synthesisQueue.get(i);
+
+                    if (!tempFilePath) {
+                        console.warn(`[TTS] 第 ${i + 1} 句音频不可用，跳过`);
+                        continue;
+                    }
+
+                    // 检查是否请求停止
+                    if (this.ttsStopRequested) {
+                        console.log('[TTS] 流式播放被中断');
+                        break;
+                    }
+
+                    // 预加载下一句（在播放当前句的同时）
+                    if (i + 2 < sentences.length) {
+                        preloadSentence(i + 2);
+                    }
+
+                    // 播放当前句子（同步等待播放完成）
+                    await this.playAudioSync(tempFilePath);
+
+                } catch (error) {
+                    console.error(`[TTS] 第 ${i + 1} 句播放失败:`, error);
+                    // 继续播放下一句
+                }
+            }
+
+            // 全部播放完成
+            console.log('[TTS] 流式播放完成');
+            this.ttsPlaying = false;
+        },
+
+        /**
+         * 将文本分割成句子（优化版：过滤过短文本、合并短句）
+         */
+        splitIntoSentences(text) {
+            if (!text) return [];
+
+            // 按句号、问号、感叹号、换行符分割，保留分隔符
+            const sentences = text.split(/([。！？\.\?!\n]+)/).filter(s => s.trim());
+
+            // 重新组合句子和标点
+            const rawSentences = [];
+            for (let i = 0; i < sentences.length; i += 2) {
+                const sentence = sentences[i];
+                const punctuation = sentences[i + 1] || '';
+                const combined = (sentence + punctuation).trim();
+                if (combined) {
+                    rawSentences.push(combined);
+                }
+            }
+
+            // 过滤和合并：过短的句子（<5字）合并到前一句
+            const result = [];
+            let buffer = '';
+
+            for (let i = 0; i < rawSentences.length; i++) {
+                const sentence = rawSentences[i];
+
+                // 移除标点后的纯文本长度
+                const textLength = sentence.replace(/[。！？\.\?!\n\s]+/g, '').length;
+
+                if (textLength < 5) {
+                    // 过短的句子加入缓冲区
+                    buffer += sentence;
+                } else {
+                    // 正常长度的句子
+                    if (buffer) {
+                        // 如果有缓冲区内容，合并
+                        result.push(buffer + sentence);
+                        buffer = '';
+                    } else {
+                        result.push(sentence);
+                    }
+                }
+            }
+
+            // 处理剩余的缓冲区内容
+            if (buffer) {
+                if (result.length > 0) {
+                    // 合并到最后一句
+                    result[result.length - 1] += buffer;
+                } else {
+                    // 如果整段都是短句，作为一句
+                    result.push(buffer);
+                }
+            }
+
+            // 最后过滤掉仍然过短的句子（纯标点或空白）
+            return result.filter(s => {
+                const textLength = s.replace(/[。！？\.\?!\n\s]+/g, '').length;
+                return textLength >= 2;  // 至少2个字符
+            });
+        },
+
+        /**
+         * 同步播放音频（Promise 封装）
+         */
+        playAudioSync(audioPath) {
+            return new Promise((resolve, reject) => {
+                const audioContext = uni.createInnerAudioContext();
+                audioContext.src = audioPath;
+
+                audioContext.onCanplay(() => {
+                    // 累加总时长
+                    this.ttsDuration += audioContext.duration;
+                });
+
+                audioContext.onPlay(() => {
+                    console.log('[TTS] 音频片段开始播放');
+                });
+
+                audioContext.onEnded(() => {
+                    console.log('[TTS] 音频片段播放完成');
+
+                    // 延迟销毁音频上下文，避免爆破音
+                    setTimeout(() => {
+                        audioContext.stop();  // 先停止
+                        setTimeout(() => {
+                            audioContext.destroy();  // 再销毁
+                            resolve();
+                        }, 50);  // 延迟50ms销毁
+                    }, 100);  // 播放结束后等待100ms
+                });
+
+                audioContext.onError((err) => {
+                    console.error('[TTS] 音频片段播放失败:', err);
+                    audioContext.stop();
+                    setTimeout(() => {
+                        audioContext.destroy();
+                        reject(err);
+                    }, 50);
+                });
+
+                audioContext.play();
+            });
+        },
+
+        /**
+         * 停止 TTS 播放
+         */
+        stopTTS() {
+            console.log('[TTS] 停止播放');
+
+            // 设置停止标志（用于流式模式）
+            this.ttsStopRequested = true;
+
+            // 停止批量模式的音频
+            if (this.ttsAudioContext) {
+                this.ttsAudioContext.stop();
+                this.ttsAudioContext.destroy();
+                this.ttsAudioContext = null;
+            }
+
+            this.ttsPlaying = false;
+        },
+
+        /**
+         * 保存临时音频文件
+         */
+        async saveTempAudioFile(arrayBuffer) {
+            return new Promise((resolve, reject) => {
+                const fs = uni.getFileSystemManager();
+                const tempFilePath = `${wx.env.USER_DATA_PATH}/tts_${Date.now()}.mp3`;
+
+                fs.writeFile({
+                    filePath: tempFilePath,
+                    data: arrayBuffer,
+                    success: () => {
+                        resolve(tempFilePath);
+                    },
+                    fail: (err) => {
+                        reject(err);
+                    }
+                });
+            });
         }
     }
 };
@@ -390,6 +800,46 @@ export default {
 }
 
 /* rich-text 中的样式需要内联，已在 computed 中处理 */
+
+/* 语音播放控件 */
+.voice-player {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(102, 126, 234, 0.1);
+}
+
+.voice-play-control {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+
+.voice-play-control:active {
+    transform: scale(0.95);
+    opacity: 0.8;
+}
+
+.voice-play-control text {
+    color: #ffffff;
+    font-size: 14px;
+}
+
+.voice-play-text {
+    margin-left: 6px;
+    font-weight: 500;
+}
+
+.voice-duration-text {
+    margin-left: 8px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.8);
+    font-weight: 400;
+}
 
 /* 操作按钮 */
 .bubble-actions {
