@@ -1,16 +1,17 @@
 <template>
 	<view class="chat-page">
 		<!-- 顶部导航栏 -->
-		<view class="navbar">
-			<view class="nav-back" @tap="onBack">
-				<text class="cuIcon-back"></text>
-			</view>
-			<view class="nav-title">AI 助手</view>
-			<view class="nav-status">
-				<view class="status-dot" :class="{ 'status-online': wsConnected }"></view>
+		<cu-custom
+			bgColor="bg-gradual-purple"
+			:isBack="true"
+			:StatusBar="StatusBar"
+			:CustomBar="CustomBar">
+			<view slot="content" class="nav-title">AI 助手</view>
+			<view slot="right" class="nav-status">
+				<view :class="['status-dot', { 'status-online': wsConnected }]"></view>
 				<text class="status-text">{{ wsConnected ? '在线' : '离线' }}</text>
 			</view>
-		</view>
+		</cu-custom>
 
 		<!-- 消息列表 -->
 		<MessageList
@@ -27,8 +28,10 @@
 			:disabled="!wsConnected"
 			:sending="aiLoading"
 			:placeholder="wsConnected ? '输入消息...' : '连接中...'"
+			:wsBaseUrl="envConfig.WEBSOCKET_URL"
 			@send="handleSend"
 			@voice-record="handleVoiceRecord"
+			@realtime-text="handleRealtimeText"
 			@voice-error="handleVoiceError"
 		/>
 
@@ -42,16 +45,21 @@
 <script>
 import MessageList from '@/components/chat/MessageList.vue';
 import ChatInput from '@/components/chat/ChatInput.vue';
+import CuCustom from '@/common/colorui/components/cu-custom.vue';
 import { envConfig } from '@/envConfig.js';
 
 export default {
 	name: 'ChatPage',
 	components: {
 		MessageList,
-		ChatInput
+		ChatInput,
+		CuCustom
 	},
 	data() {
 		return {
+			envConfig: envConfig,  // 添加到 data 中，使模板可访问
+			StatusBar: 0,
+			CustomBar: 0,
 			messages: [],
 			wsConnected: false,
 			aiLoading: false,
@@ -62,8 +70,16 @@ export default {
 			reconnectTimer: null,
 			reconnectCount: 0,
 			maxReconnectCount: 5,
-			recordAuthorized: false
+			recordAuthorized: false,
+			isConnecting: false,  // 连接锁，防止并发连接
+			isManualClose: false  // 手动关闭标记，防止自动重连
 		};
+	},
+	created() {
+		// 获取系统状态栏高度
+		const systemInfo = uni.getSystemInfoSync();
+		this.StatusBar = systemInfo.statusBarHeight || 0;
+		this.CustomBar = this.StatusBar + 44;  // 44px is the default navbar height
 	},
 	onLoad(options) {
 		console.log('聊天页面加载');
@@ -83,7 +99,29 @@ export default {
 		this.connectWebSocket();
 	},
 	onUnload() {
+		console.log('[Chat] 页面卸载，关闭WebSocket');
 		this.closeWebSocket();
+	},
+	onHide() {
+		// 页面隐藏时不关闭连接，保持连接
+		console.log('[Chat] 页面隐藏');
+	},
+	onShow() {
+		// 页面显示时检查连接状态
+		console.log('[Chat] 页面显示，连接状态:', {
+			wsConnected: this.wsConnected,
+			isConnecting: this.isConnecting,
+			hasSocketTask: !!this.socketTask,
+			isManualClose: this.isManualClose
+		});
+
+		// 只有在以下情况才重连：
+		// 1. 没有连接且不在连接中
+		// 2. 不是手动关闭的
+		if (!this.wsConnected && !this.isConnecting && !this.socketTask && !this.isManualClose) {
+			console.log('[Chat] 页面显示，重新连接 WebSocket');
+			this.connectWebSocket();
+		}
 	},
 	methods: {
 		/**
@@ -158,49 +196,90 @@ export default {
 		 * 连接 WebSocket
 		 */
 		connectWebSocket() {
+			// 防止并发连接
+			if (this.isConnecting) {
+				console.log('[Chat] 正在连接中，跳过重复连接请求');
+				return;
+			}
+
+			// 如果已连接，不重复连接
+			if (this.wsConnected && this.socketTask) {
+				console.log('[Chat] 已有活跃连接，跳过连接请求');
+				return;
+			}
+
+			this.isConnecting = true;
+			this.isManualClose = false;
+
+			// 如果已有连接，先完全关闭
+			if (this.socketTask) {
+				console.log('[Chat] 关闭旧的 WebSocket 连接');
+				this.closeWebSocketInternal();
+			}
+
 			const wsUrl = `${envConfig.WEBSOCKET_URL}/api/ws/chat?agentId=${this.agentId}&historyId=${this.historyId}`;
 
-			console.log('连接 WebSocket:', wsUrl);
+			console.log('[Chat] 连接 WebSocket:', wsUrl);
 
-			this.socketTask = uni.connectSocket({
-				url: wsUrl,
-				success: () => {
-					console.log('WebSocket 连接请求已发送');
-				},
-				fail: (err) => {
-					console.error('WebSocket 连接失败:', err);
-					this.showError('连接失败，请检查网络');
-					this.scheduleReconnect();
-				}
-			});
+			try {
+				this.socketTask = uni.connectSocket({
+					url: wsUrl,
+					success: () => {
+						console.log('[Chat] WebSocket 连接请求已发送');
+					},
+					fail: (err) => {
+						console.error('[Chat] WebSocket 连接失败:', err);
+						this.isConnecting = false;
+						this.showError('连接失败，请检查网络');
+						this.scheduleReconnect();
+					}
+				});
 
-			// 监听连接打开
-			this.socketTask.onOpen(() => {
-				console.log('WebSocket 已连接');
-				this.wsConnected = true;
-				this.reconnectCount = 0;
-				this.showToast('连接成功');
-			});
+				// 监听连接打开
+				this.socketTask.onOpen(() => {
+					console.log('[Chat] WebSocket 已连接');
+					this.wsConnected = true;
+					this.isConnecting = false;
+					this.reconnectCount = 0;
+					this.showToast('连接成功');
+				});
 
-			// 监听消息
-			this.socketTask.onMessage((res) => {
-				this.handleWebSocketMessage(res.data);
-			});
+				// 监听消息
+				this.socketTask.onMessage((res) => {
+					this.handleWebSocketMessage(res.data);
+				});
 
-			// 监听连接关闭
-			this.socketTask.onClose(() => {
-				console.log('WebSocket 已断开');
-				this.wsConnected = false;
-				this.aiLoading = false;
-				this.scheduleReconnect();
-			});
+				// 监听连接关闭
+				this.socketTask.onClose((res) => {
+					console.log('[Chat] WebSocket 已断开', res);
+					this.wsConnected = false;
+					this.isConnecting = false;
+					this.aiLoading = false;
 
-			// 监听错误
-			this.socketTask.onError((err) => {
-				console.error('WebSocket 错误:', err);
-				this.wsConnected = false;
-				this.showError('连接异常');
-			});
+					// 只有非手动关闭时才自动重连
+					if (!this.isManualClose) {
+						this.scheduleReconnect();
+					}
+				});
+
+				// 监听错误
+				this.socketTask.onError((err) => {
+					console.error('[Chat] WebSocket 错误:', err);
+					this.wsConnected = false;
+					this.isConnecting = false;
+
+					// 错误时显示提示，但不在这里触发重连（onClose 会触发）
+					if (err.errMsg && err.errMsg.indexOf('exceed max task count') !== -1) {
+						this.showError('连接数超限，请稍后重试');
+					} else {
+						this.showError('连接异常');
+					}
+				});
+			} catch (e) {
+				console.error('[Chat] connectSocket 异常:', e);
+				this.isConnecting = false;
+				this.showError('连接失败');
+			}
 		},
 
 		/**
@@ -375,8 +454,20 @@ export default {
 				return;
 			}
 
-			// 显示上传中
-			uni.showLoading({ title: '识别中...' });
+			// 立即添加语音消息气泡（识别中状态）
+			const messageId = Date.now();
+			const userMessage = {
+				id: messageId,
+				role: 'user',
+				content: '',              // 初始为空，识别后更新
+				timestamp: messageId,
+				type: 'voice',            // 标记为语音消息
+				audioPath: audioPath,     // 本地路径（可立即播放）
+				audioUrl: null,           // OSS 链接（识别后更新）
+				duration: duration,       // 录音时长（毫秒）
+				recognizing: true         // 识别中标记
+			};
+			this.messages.push(userMessage);
 
 			// 上传音频文件到后端进行识别
 			uni.uploadFile({
@@ -390,8 +481,6 @@ export default {
 					'user_id': this.historyId  // 使用 historyId 作为用户标识
 				},
 				success: (uploadResult) => {
-					uni.hideLoading();
-
 					try {
 						// 解析响应
 						const response = JSON.parse(uploadResult.data);
@@ -406,18 +495,16 @@ export default {
 							console.log('音频URL:', audioUrl);
 							console.log('置信度:', confidence);
 
-							// 添加用户语音消息
-							const userMessage = {
-								id: Date.now(),
-								role: 'user',
-								content: recognizedText,  // 显示识别的文字
-								timestamp: Date.now(),
-								type: 'voice',            // 标记为语音消息
-								audioUrl: audioUrl,       // OSS 音频链接
-								audioPath: audioPath,     // 本地路径（可选）
-							duration: duration        // 录音时长（毫秒）
-							};
-							this.messages.push(userMessage);
+							// 更新消息：添加识别结果和 OSS 链接
+							const index = this.messages.findIndex(msg => msg.id === messageId);
+							if (index !== -1) {
+								this.messages[index].content = recognizedText;
+								this.messages[index].audioUrl = audioUrl;
+								this.messages[index].recognizing = false;
+
+								// 触发视图更新
+								this.messages = [...this.messages];
+							}
 
 							// 将识别的文字发送给 AI（跳过重复添加消息）
 							this.handleSend(recognizedText, true);
@@ -427,19 +514,66 @@ export default {
 								this.showToast(`识别完成 (${Math.round(confidence * 100)}%)`);
 							}
 						} else {
+							// 识别失败，更新消息状态
+							const index = this.messages.findIndex(msg => msg.id === messageId);
+							if (index !== -1) {
+								this.messages[index].content = '[识别失败]';
+								this.messages[index].recognizing = false;
+								this.messages = [...this.messages];
+							}
 							this.showError(response.error || '语音识别失败');
 						}
 					} catch (error) {
 						console.error('解析响应失败:', error);
+						// 更新消息状态
+						const index = this.messages.findIndex(msg => msg.id === messageId);
+						if (index !== -1) {
+							this.messages[index].content = '[识别失败]';
+							this.messages[index].recognizing = false;
+							this.messages = [...this.messages];
+						}
 						this.showError('解析响应失败');
 					}
 				},
 				fail: (error) => {
-					uni.hideLoading();
 					console.error('语音上传失败:', error);
+					// 更新消息状态
+					const index = this.messages.findIndex(msg => msg.id === messageId);
+					if (index !== -1) {
+						this.messages[index].content = '[上传失败]';
+						this.messages[index].recognizing = false;
+						this.messages = [...this.messages];
+					}
 					this.showError('语音上传失败: ' + (error.errMsg || '未知错误'));
 				}
 			});
+		},
+
+		/**
+		 * 处理实时识别文本
+		 */
+		handleRealtimeText(data) {
+			console.log('实时识别文本:', data);
+			const { text, duration } = data;
+
+			if (!this.wsConnected) {
+				this.showError('未连接到服务器');
+				return;
+			}
+
+			// 添加用户消息（实时识别的文本）
+			const userMessage = {
+				id: Date.now(),
+				role: 'user',
+				content: text,
+				timestamp: Date.now(),
+				type: 'realtime',  // 标记为实时识别
+				duration: duration
+			};
+			this.messages.push(userMessage);
+
+			// 发送给AI（跳过重复添加消息）
+			this.handleSend(text, true);
 		},
 
 		/**
@@ -451,37 +585,89 @@ export default {
 		},
 
 		/**
-		 * 关闭 WebSocket
+		 * 内部方法：完全关闭 WebSocket 连接并清理资源
+		 */
+		closeWebSocketInternal() {
+			if (this.socketTask) {
+				try {
+					// 移除所有事件监听器（防止触发 onClose 回调）
+					this.socketTask.onOpen(() => {});
+					this.socketTask.onMessage(() => {});
+					this.socketTask.onError(() => {});
+					this.socketTask.onClose(() => {});
+
+					// 关闭连接
+					this.socketTask.close({
+						code: 1000,
+						reason: 'normal close'
+					});
+				} catch (e) {
+					console.error('[Chat] 关闭 WebSocket 失败:', e);
+				}
+
+				this.socketTask = null;
+			}
+		},
+
+		/**
+		 * 关闭 WebSocket（用户主动关闭或页面卸载）
 		 */
 		closeWebSocket() {
+			console.log('[Chat] 手动关闭 WebSocket');
+
+			// 标记为手动关闭，防止自动重连
+			this.isManualClose = true;
+
+			// 清除重连定时器
 			if (this.reconnectTimer) {
 				clearTimeout(this.reconnectTimer);
 				this.reconnectTimer = null;
 			}
 
-			if (this.socketTask) {
-				this.socketTask.close();
-				this.socketTask = null;
-			}
+			// 重置重连计数
+			this.reconnectCount = 0;
 
+			// 完全关闭连接
+			this.closeWebSocketInternal();
+
+			// 更新状态
 			this.wsConnected = false;
+			this.isConnecting = false;
+			this.aiLoading = false;
 		},
 
 		/**
 		 * 重连调度
 		 */
 		scheduleReconnect() {
+			// 如果是手动关闭，不自动重连
+			if (this.isManualClose) {
+				console.log('[Chat] 手动关闭连接，跳过自动重连');
+				return;
+			}
+
+			// 如果正在连接中，不重复调度
+			if (this.isConnecting) {
+				console.log('[Chat] 正在连接中，跳过重连调度');
+				return;
+			}
+
+			// 达到最大重连次数
 			if (this.reconnectCount >= this.maxReconnectCount) {
+				console.log('[Chat] 达到最大重连次数');
 				this.showError('连接失败，请检查网络后重试');
 				return;
 			}
 
+			// 如果已有重连定时器，不重复创建
 			if (this.reconnectTimer) {
+				console.log('[Chat] 已有重连定时器，跳过');
 				return;
 			}
 
+			// 指数退避算法：1s, 2s, 4s, 8s, 16s, 最大30s
 			const delay = Math.min(1000 * Math.pow(2, this.reconnectCount), 30000);
-			console.log(`${delay}ms 后重连...`);
+			console.log(`[Chat] ${delay}ms 后重连... (第 ${this.reconnectCount + 1}/${this.maxReconnectCount} 次)`);
 
 			this.reconnectTimer = setTimeout(() => {
 				this.reconnectTimer = null;
@@ -509,13 +695,6 @@ export default {
 				icon: 'none',
 				duration: 1500
 			});
-		},
-
-		/**
-		 * 返回
-		 */
-		onBack() {
-			uni.navigateBack();
 		}
 	}
 };
@@ -530,62 +709,37 @@ export default {
 	background: #f5f7fa;
 }
 
-/* 导航栏 */
-.navbar {
-	display: flex;
-	flex-direction: row;
-	align-items: center;
-	justify-content: space-between;
-	height: 44px;
-	padding: 0 15px;
-	padding-top: env(safe-area-inset-top);
-	background: #ffffff;
-	border-bottom: 1px solid #e0e0e0;
-}
-
-.nav-back {
-	width: 40px;
-	height: 40px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-}
-
-.nav-back text {
-	font-size: 24px;
-	color: #333333;
-}
-
+/* 导航栏标题 */
 .nav-title {
-	flex: 1;
-	text-align: center;
 	font-size: 17px;
-	font-weight: 500;
-	color: #333333;
+	font-weight: 600;
 }
 
+/* 导航栏右侧状态 */
 .nav-status {
 	display: flex;
 	flex-direction: row;
 	align-items: center;
+	padding-right: 15px;
 }
 
 .status-dot {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: #cccccc;
+	background: rgba(255, 255, 255, 0.5);
 	margin-right: 6px;
 }
 
 .status-dot.status-online {
-	background: #4caf50;
-	box-shadow: 0 0 8px rgba(76, 175, 80, 0.5);
+	background: #ffffff;
+	box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
 }
 
 .status-text {
 	font-size: 12px;
-	color: #999999;
+	color: #ffffff;
+	font-weight: 500;
 }
 
 /* 错误提示 */

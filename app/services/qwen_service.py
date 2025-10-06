@@ -27,6 +27,27 @@ class QwenChatService:
         self.endpoint = (
             "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation"
         )
+        self.model = settings.QWEN_CHAT_MODEL
+        self.system_prompt = settings.QWEN_SYSTEM_PROMPT
+
+    def _build_messages(self, user_message: str) -> list[dict]:
+        """构建消息列表，包含系统提示词（如果配置）"""
+        messages = []
+
+        # 添加系统提示词（如果配置了）
+        if self.system_prompt:
+            messages.append({
+                "role": "system",
+                "content": self.system_prompt
+            })
+
+        # 添加用户消息
+        messages.append({
+            "role": "user",
+            "content": user_message
+        })
+
+        return messages
 
     async def chat(self, message: str, stream: bool = False) -> dict | AsyncGenerator:
         """Send chat message to Qwen"""
@@ -35,9 +56,12 @@ class QwenChatService:
             "Content-Type": "application/json",
         }
 
+        # 构建消息列表（包含系统提示词）
+        messages = self._build_messages(message)
+
         payload = {
-            "model": "qwen3-tts-flash",
-            "input": {"messages": [{"role": "user", "content": message}]},
+            "model": self.model,
+            "input": {"messages": messages},
             "parameters": {"result_format": "message", "incremental_output": stream},
         }
 
@@ -57,9 +81,12 @@ class QwenChatService:
             "X-DashScope-SSE": "enable",
         }
 
+        # 构建消息列表（包含系统提示词）
+        messages = self._build_messages(message)
+
         payload = {
-            "model": "qwen-turbo",
-            "input": {"messages": [{"role": "user", "content": message}]},
+            "model": self.model,
+            "input": {"messages": messages},
             "parameters": {"result_format": "message", "incremental_output": True},
         }
 
@@ -281,6 +308,50 @@ class QwenTTSService:
         except Exception as e:
             logger.error(f"TTS SDK Error: {type(e).__name__}: {e}", exc_info=True)
             raise ValueError(f"TTS SDK synthesis failed: {str(e)}")
+
+
+class RealtimeASRCallback(RecognitionCallback):
+    """实时语音识别回调处理器"""
+
+    def __init__(self, websocket=None, connection_id=""):
+        self.websocket = websocket
+        self.connection_id = connection_id
+        self.full_text = ""
+
+    async def on_open(self):
+        """连接打开"""
+        logger.info(f"[{self.connection_id}] ASR 连接已打开")
+
+    async def on_close(self):
+        """连接关闭"""
+        logger.info(f"[{self.connection_id}] ASR 连接已关闭")
+
+    async def on_event(self, result: RecognitionResult):
+        """接收识别事件"""
+        try:
+            sentence = result.get_sentence()
+            if sentence:
+                # 提取文本
+                text = ""
+                if isinstance(sentence, dict):
+                    text = sentence.get("text", "")
+                elif isinstance(sentence, str):
+                    text = sentence
+
+                if text:
+                    logger.info(f"[{self.connection_id}] ASR 识别: {text}")
+                    self.full_text += text
+
+                    # 推送识别结果到前端
+                    if self.websocket:
+                        await self.websocket.send_json({
+                            "type": "asr_result",
+                            "text": text,
+                            "full_text": self.full_text,
+                            "is_final": result.is_sentence_end()
+                        })
+        except Exception as e:
+            logger.error(f"[{self.connection_id}] ASR 回调错误: {e}", exc_info=True)
 
 
 class QwenASRService:
@@ -544,6 +615,49 @@ class QwenASRService:
         except Exception as e:
             logger.error(f"SenseVoice ASR Error: {type(e).__name__}: {e}", exc_info=True)
             return {"success": False, "error": f"SenseVoice recognition failed: {str(e)}"}
+
+    def create_realtime_recognition(
+        self,
+        websocket=None,
+        connection_id: str = "",
+        format: str = "pcm",
+        sample_rate: int = 16000,
+        language_hints: list = None
+    ) -> Recognition:
+        """
+        创建实时语音识别实例
+
+        Args:
+            websocket: WebSocket 连接对象
+            connection_id: 连接ID
+            format: 音频格式 (pcm, wav, mp3)
+            sample_rate: 采样率 (8000, 16000)
+            language_hints: 语言提示 (e.g., ['zh', 'en'])
+
+        Returns:
+            Recognition 实例
+        """
+        logger.info(f"[{connection_id}] 创建实时识别实例 - Model: {self.streaming_model}, Format: {format}, Rate: {sample_rate}")
+
+        # 创建回调处理器
+        callback = RealtimeASRCallback(websocket=websocket, connection_id=connection_id)
+
+        # 创建识别实例
+        recognition_args = {
+            "model": self.streaming_model,
+            "format": format,
+            "sample_rate": sample_rate,
+            "callback": callback,
+        }
+
+        # 添加语言提示
+        if language_hints:
+            recognition_args["language_hints"] = language_hints
+
+        recognition = Recognition(**recognition_args)
+
+        logger.info(f"[{connection_id}] 实时识别实例创建成功")
+        return recognition
 
 
 # Service instances

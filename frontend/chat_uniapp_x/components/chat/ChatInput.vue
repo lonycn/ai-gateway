@@ -1,6 +1,12 @@
 <template>
 	<view class="chat-input-container">
 		<view class="input-wrapper">
+			<!-- 切换按钮：文字 <-> 语音（移到左侧，防止误触） -->
+			<view class="switch-button" @tap="toggleInputMode">
+				<text v-if="isVoiceMode" class="cuIcon-edit"></text>
+				<text v-else class="cuIcon-voice"></text>
+			</view>
+
 			<!-- 文字输入模式 -->
 			<view v-if="!isVoiceMode" class="text-input-wrapper">
 				<textarea
@@ -16,8 +22,7 @@
 
 				<!-- 发送按钮 -->
 				<view
-					class="send-button"
-					:class="{ 'send-button-active': canSend }"
+					:class="['send-button',{ 'send-button-active': canSend }]"
 					@tap="onSend"
 				>
 					<text class="cuIcon-send" v-if="!sending"></text>
@@ -29,15 +34,12 @@
 			<view v-else class="voice-input-wrapper">
 				<VoiceButton
 					:disabled="disabled || sending"
+					:enableRealtime="true"
+					:wsBaseUrl="wsBaseUrl"
 					@record="onVoiceRecord"
+					@realtimeText="onRealtimeText"
 					@error="onVoiceError"
 				/>
-			</view>
-
-			<!-- 切换按钮：文字 <-> 语音（移到右侧） -->
-			<view class="switch-button" @tap="toggleInputMode">
-				<text v-if="isVoiceMode" class="cuIcon-edit"></text>
-				<text v-else class="cuIcon-voice"></text>
 			</view>
 		</view>
 
@@ -83,6 +85,10 @@ export default {
 		showToolbar: {
 			type: Boolean,
 			default: false
+		},
+		wsBaseUrl: {
+			type: String,
+			default: ''
 		}
 	},
 	data() {
@@ -133,6 +139,14 @@ export default {
 		onVoiceRecord(recordData) {
 			console.log('语音录制完成:', recordData);
 			this.$emit('voice-record', recordData);
+		},
+
+		/**
+		 * 实时识别文本
+		 */
+		onRealtimeText(data) {
+			console.log('实时识别文本:', data);
+			this.$emit('realtime-text', data);
 		},
 
 		/**

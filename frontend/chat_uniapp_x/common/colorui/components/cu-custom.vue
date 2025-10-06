@@ -17,17 +17,11 @@
 
 <script>
 	export default {
-		data() {
-			return {
-				StatusBar: this.StatusBar,
-				CustomBar: this.CustomBar
-			};
-		},
 		name: 'cu-custom',
 		computed: {
 			style() {
-				var StatusBar= this.StatusBar;
-				var CustomBar= this.CustomBar;
+				var StatusBar = this.StatusBar;
+				var CustomBar = this.CustomBar;
 				var bgImage = this.bgImage;
 				var style = `height:${CustomBar}px;padding-top:${StatusBar}px;`;
 				if (this.bgImage) {
@@ -49,6 +43,14 @@
 				type: String,
 				default: ''
 			},
+			StatusBar: {
+				type: Number,
+				default: 0
+			},
+			CustomBar: {
+				type: Number,
+				default: 44
+			}
 		},
 		methods: {
 			BackPage() {

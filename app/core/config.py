@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # Qwen API
     QWEN_API_KEY: str
 
+    # Qwen Chat
+    QWEN_CHAT_MODEL: str = "qwen-turbo"
+    QWEN_SYSTEM_PROMPT: Optional[str] = None
+
     # Qwen TTS
     QWEN_TTS_API_KEY: Optional[str] = None
     QWEN_TTS_ENDPOINT: str = "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation"

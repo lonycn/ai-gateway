@@ -105,19 +105,20 @@ export default {
 
 .header {
 	text-align: center;
-	margin-bottom: 60px;
+	margin-bottom: 30px;
+	padding-top: 20px;
 }
 
 .app-title {
-	font-size: 36px;
+	font-size: 32px;
 	font-weight: bold;
 	color: #fff;
 	display: block;
-	margin-bottom: 10px;
+	margin-bottom: 8px;
 }
 
 .app-subtitle {
-	font-size: 16px;
+	font-size: 15px;
 	color: rgba(255, 255, 255, 0.9);
 	display: block;
 }
@@ -125,14 +126,14 @@ export default {
 .features {
 	display: flex;
 	flex-direction: column;
-	gap: 20px;
-	margin-bottom: 40px;
+	gap: 12px;
+	margin-bottom: 30px;
 }
 
 .feature-card {
 	background-color: rgba(255, 255, 255, 0.95);
-	padding: 20px;
-	border-radius: 16px;
+	padding: 15px;
+	border-radius: 12px;
 	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 	display: flex;
 	flex-direction: column;
@@ -141,21 +142,21 @@ export default {
 }
 
 .feature-icon {
-	font-size: 40px;
-	margin-bottom: 10px;
+	font-size: 32px;
+	margin-bottom: 6px;
 }
 
 .feature-title {
-	font-size: 18px;
+	font-size: 16px;
 	font-weight: bold;
 	color: #333;
-	margin-bottom: 8px;
+	margin-bottom: 4px;
 }
 
 .feature-desc {
-	font-size: 14px;
+	font-size: 13px;
 	color: #666;
-	line-height: 1.5;
+	line-height: 1.4;
 }
 
 .actions {

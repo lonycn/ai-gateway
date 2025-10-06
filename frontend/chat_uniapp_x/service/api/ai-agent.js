@@ -1,11 +1,11 @@
-// service/api/ai-agent.js - AI智能体API适配层
-// 适配 byt-ai-agent-uni 插件到 AI Gateway 后端
+// service/api/ai-agent.js - AI Gateway API 接口封装
+// 提供对话、语音合成、语音识别等 API 的统一访问
 
 import request from '../request.js';
 
 /**
  * 获取历史对话消息列表
- * 插件需要此接口来加载历史消息
+ * TODO: 后端需要实现完整的历史记录接口
  *
  * @param {Object} data - 查询参数
  * @param {Object} config - 配置参数

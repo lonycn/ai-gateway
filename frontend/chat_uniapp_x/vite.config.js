@@ -5,15 +5,14 @@ import uni from '@dcloudio/vite-plugin-uni';
 export default defineConfig({
   plugins: [uni()],
 
-  // SCSS 全局配置 - 自动导入 BEM mixins
-  css: {
-    preprocessorOptions: {
-      scss: {
-        // 在每个 SCSS 文件前自动导入 BEM mixins
-        additionalData: `@import "@/uni_modules/byt-ai-agent-uni/index.scss";`
-      }
-    }
-  },
+  // SCSS 全局配置
+  // css: {
+  //   preprocessorOptions: {
+  //     scss: {
+  //       additionalData: `@import "@/common/styles/variables.scss";`
+  //     }
+  //   }
+  // },
 
   // 服务器配置
   server: {
@@ -22,17 +21,8 @@ export default defineConfig({
     open: false,
   },
 
-  // 构建配置 - 减少警告输出
+  // 构建配置
   build: {
-    // 忽略第三方库的类型警告
-    rollupOptions: {
-      onwarn(warning, warn) {
-        // 忽略 uni_modules 中的警告
-        if (warning.id && warning.id.includes('uni_modules')) {
-          return;
-        }
-        warn(warning);
-      }
-    }
+    rollupOptions: {}
   }
 });

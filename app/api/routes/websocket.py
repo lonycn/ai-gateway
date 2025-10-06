@@ -1,12 +1,13 @@
 """
-WebSocket endpoints for real-time AI chat
+WebSocket endpoints for real-time AI chat and ASR
 """
 import json
 import asyncio
 from typing import Dict, Any
 from fastapi import WebSocket, WebSocketDisconnect, APIRouter, Query
 from app.core.logger import logger
-from app.services.qwen_service import QwenChatService
+from app.services.qwen_service import QwenChatService, qwen_asr
+import base64
 
 router = APIRouter()
 
@@ -192,3 +193,128 @@ async def websocket_chat_endpoint(
     except Exception as e:
         logger.error(f"WebSocket错误: {e}")
         manager.disconnect(connection_id)
+
+
+@router.websocket("/ws/asr")
+async def websocket_asr_endpoint(
+    websocket: WebSocket,
+    format: str = Query("pcm"),
+    sampleRate: int = Query(16000),
+    language: str = Query("zh")
+):
+    """
+    WebSocket 实时语音识别端点
+
+    URL: ws://localhost:8808/api/ws/asr?format=pcm&sampleRate=16000&language=zh
+
+    消息格式:
+    - 客户端发送音频帧: {"type": "audio_frame", "data": "base64编码的音频数据"}
+    - 服务端推送识别结果: {"type": "asr_result", "text": "识别文本", "full_text": "完整文本", "is_final": false}
+    - 开始识别: {"type": "start"}
+    - 停止识别: {"type": "stop"}
+    """
+    import time
+    connection_id = f"asr_{int(time.time() * 1000)}"
+
+    await websocket.accept()
+    logger.info(f"[{connection_id}] ASR WebSocket 连接已建立")
+
+    # 创建实时识别实例
+    recognition = None
+
+    try:
+        # 发送连接成功消息
+        await websocket.send_json({
+            "type": "connected",
+            "connectionId": connection_id,
+            "format": format,
+            "sampleRate": sampleRate,
+            "message": "ASR WebSocket 连接成功"
+        })
+
+        while True:
+            # 接收客户端消息
+            data = await websocket.receive()
+
+            # 处理文本消息（控制命令）
+            if "text" in data:
+                try:
+                    message = json.loads(data["text"])
+                    msg_type = message.get("type")
+
+                    if msg_type == "start":
+                        # 开始识别
+                        logger.info(f"[{connection_id}] 开始实时识别")
+                        language_hints = [language] if language != "auto" else None
+
+                        recognition = qwen_asr.create_realtime_recognition(
+                            websocket=websocket,
+                            connection_id=connection_id,
+                            format=format,
+                            sample_rate=sampleRate,
+                            language_hints=language_hints
+                        )
+
+                        # 启动识别（在线程池中执行）
+                        loop = asyncio.get_event_loop()
+                        await loop.run_in_executor(None, recognition.start)
+
+                        await websocket.send_json({
+                            "type": "started",
+                            "message": "识别已启动"
+                        })
+
+                    elif msg_type == "stop":
+                        # 停止识别
+                        logger.info(f"[{connection_id}] 停止实时识别")
+                        if recognition:
+                            loop = asyncio.get_event_loop()
+                            await loop.run_in_executor(None, recognition.stop)
+
+                        await websocket.send_json({
+                            "type": "stopped",
+                            "message": "识别已停止"
+                        })
+
+                    elif msg_type == "audio_frame":
+                        # 接收音频帧（base64编码）
+                        audio_data = message.get("data")
+                        if audio_data and recognition:
+                            # 解码 base64
+                            audio_bytes = base64.b64decode(audio_data)
+
+                            # 发送音频数据到识别器
+                            loop = asyncio.get_event_loop()
+                            await loop.run_in_executor(None, recognition.send_audio_frame, audio_bytes)
+
+                except json.JSONDecodeError:
+                    logger.warning(f"[{connection_id}] 无效的 JSON 格式")
+                except Exception as e:
+                    logger.error(f"[{connection_id}] 处理消息错误: {e}", exc_info=True)
+                    await websocket.send_json({
+                        "type": "error",
+                        "error": str(e)
+                    })
+
+            # 处理二进制消息（原始音频数据）
+            elif "bytes" in data:
+                if recognition:
+                    audio_bytes = data["bytes"]
+                    # 发送音频数据到识别器
+                    loop = asyncio.get_event_loop()
+                    await loop.run_in_executor(None, recognition.send_audio_frame, audio_bytes)
+
+    except WebSocketDisconnect:
+        logger.info(f"[{connection_id}] ASR 客户端主动断开连接")
+    except Exception as e:
+        logger.error(f"[{connection_id}] ASR WebSocket 错误: {e}", exc_info=True)
+    finally:
+        # 清理识别实例
+        if recognition:
+            try:
+                loop = asyncio.get_event_loop()
+                await loop.run_in_executor(None, recognition.stop)
+            except Exception as e:
+                logger.error(f"[{connection_id}] 停止识别失败: {e}")
+
+        logger.info(f"[{connection_id}] ASR WebSocket 连接已关闭")
